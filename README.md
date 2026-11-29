@@ -385,6 +385,21 @@ model, not the widget catalogue:
   Dark / Light / System; System follows a host-provided `ColorScheme`
   (prefers-color-scheme in a browser) live and tells its subscribers.
 
+## Changes in v0.418.0
+
+- **Shed children are not drawn.** `HBox` and `VBox` give a child they have no
+  room for (`AddOptional`, or a fixed child squeezed out) empty bounds and no
+  longer call its `Draw`. Before, a `Label` given empty bounds still centred its
+  text on them and left glyphs at negative offsets, in the window's top-left
+  corner.
+- **`TimeSeriesChart.Location`** (`*time.Location`) picks the zone of the time
+  axis labels and of the vertical grid ticks; nil means `time.Local`, as
+  before.
+- **Breaking: `toolkit.GraphNode` is no longer comparable** (it holds the
+  slices `Badges` and `Toggles` since v0.415.0, so `==` and use as a map key no
+  longer compile). Compare node lists with `reflect.DeepEqual` or an explicit
+  equal function, or compare the ids.
+
 ## Architecture
 
 ```text
