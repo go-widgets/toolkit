@@ -69,6 +69,11 @@ type TimeSeriesChart struct {
 	// whenever someone happens to open it, not only the day a point was
 	// recorded, so a label missing its date is just a clock.
 	FormatTime func(int64) string
+	// Location is the time zone of the x axis: day gridlines fall on its
+	// midnights and the default FormatTime shows its wall clock. nil means
+	// time.Local (the historical behaviour); set it (time.UTC, a fixed
+	// zone) for a deterministic render that does not depend on the machine.
+	Location *time.Location
 
 	// FollowPeak makes the chart choose its own Max from the data instead of
 	// being told one: it rises to a new peak AT ONCE and comes back down
@@ -171,7 +176,16 @@ func (c *TimeSeriesChart) formatTime(at int64) string {
 	if c.FormatTime != nil {
 		return c.FormatTime(at)
 	}
-	return time.Unix(at, 0).Format("Jan 2 15:04")
+	return time.Unix(at, 0).In(c.location()).Format("Jan 2 15:04")
+}
+
+// location is the zone the time axis is laid out and labelled in: Location,
+// or time.Local when it is nil.
+func (c *TimeSeriesChart) location() *time.Location {
+	if c.Location != nil {
+		return c.Location
+	}
+	return time.Local
 }
 
 // plot is the drawable rectangle inside both axes' label space.
@@ -280,7 +294,7 @@ func (c *TimeSeriesChart) Draw(p painter.Painter, theme *Theme) {
 		return
 	}
 
-	for _, at := range verticalGridTicks(rangeStart, rangeEnd) {
+	for _, at := range verticalGridTicks(rangeStart, rangeEnd, c.location()) {
 		x := pl.X + int(float64(at-rangeStart)/float64(span)*float64(pl.W-1))
 		drawLine(p, x, pl.Y, x, pl.Y+pl.H-1, theme.Border)
 	}
@@ -473,7 +487,10 @@ func verticalGridInterval(span time.Duration) time.Duration {
 // via calendar-day arithmetic (AddDate) rather than adding 24*time.Hour,
 // so a gridline lands on midnight across a DST transition instead of
 // drifting by an hour.
-func verticalGridTicks(first, last int64) []int64 {
+func verticalGridTicks(first, last int64, loc *time.Location) []int64 {
+	if loc == nil {
+		loc = time.Local
+	}
 	span := time.Duration(last-first) * time.Second
 	if span <= 0 {
 		return nil
@@ -495,7 +512,7 @@ func verticalGridTicks(first, last int64) []int64 {
 	}
 
 	days := int(interval / (24 * time.Hour))
-	start := time.Unix(first, 0)
+	start := time.Unix(first, 0).In(loc)
 	t := time.Date(start.Year(), start.Month(), start.Day(), 0, 0, 0, 0, start.Location())
 	for t.Unix() < first {
 		t = t.AddDate(0, 0, days)

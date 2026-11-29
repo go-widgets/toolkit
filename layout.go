@@ -296,11 +296,23 @@ func (h *HBox) SetBounds(r Rect) {
 	}
 }
 
-// Draw paints every child in append order (the box itself draws nothing).
+// Draw paints every child in append order (the box itself draws nothing). A
+// child with empty bounds -- one [HBox.AddOptional] shed for lack of room, or
+// collapsed with the box -- is not drawn: a widget given a zero Rect still
+// centres its text on it and leaves glyph fragments off the box's edge.
 func (h *HBox) Draw(p painter.Painter, theme *Theme) {
 	for _, c := range h.children {
-		c.w.Draw(p, theme)
+		if boxLaidOut(c.w) {
+			c.w.Draw(p, theme)
+		}
 	}
+}
+
+// boxLaidOut reports whether a box gave w room: a child whose Bounds are empty
+// has been shed or collapsed and must not paint.
+func boxLaidOut(w Widget) bool {
+	b := w.Bounds()
+	return b.W > 0 && b.H > 0
 }
 
 // focusableChildren yields the box's children left-to-right so the focus walker
@@ -424,10 +436,13 @@ func (v *VBox) SetBounds(r Rect) {
 	}
 }
 
-// Draw paints every child in append order.
+// Draw paints every child in append order, except those with empty bounds (see
+// HBox.Draw).
 func (v *VBox) Draw(p painter.Painter, theme *Theme) {
 	for _, c := range v.children {
-		c.w.Draw(p, theme)
+		if boxLaidOut(c.w) {
+			c.w.Draw(p, theme)
+		}
 	}
 }
 
