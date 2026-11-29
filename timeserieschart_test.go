@@ -563,10 +563,10 @@ func TestVerticalGridInterval(t *testing.T) {
 }
 
 func TestVerticalGridTicksNonPositiveSpanReturnsNil(t *testing.T) {
-	if got := verticalGridTicks(1000, 1000); got != nil {
+	if got := verticalGridTicks(1000, 1000, nil); got != nil {
 		t.Errorf("verticalGridTicks(equal first/last) = %v, want nil", got)
 	}
-	if got := verticalGridTicks(2000, 1000); got != nil {
+	if got := verticalGridTicks(2000, 1000, nil); got != nil {
 		t.Errorf("verticalGridTicks(last before first) = %v, want nil", got)
 	}
 }
@@ -578,7 +578,7 @@ func TestVerticalGridTicksNonPositiveSpanReturnsNil(t *testing.T) {
 func TestVerticalGridTicksHourAligned(t *testing.T) {
 	first := time.Date(2026, 1, 1, 10, 17, 0, 0, time.UTC).Unix()
 	last := first + int64(5*time.Hour/time.Second)
-	ticks := verticalGridTicks(first, last)
+	ticks := verticalGridTicks(first, last, nil)
 	if len(ticks) == 0 {
 		t.Fatal("no ticks returned for a 5-hour span")
 	}
@@ -597,7 +597,7 @@ func TestVerticalGridTicksHourAligned(t *testing.T) {
 func TestVerticalGridTicksDayAligned(t *testing.T) {
 	first := time.Date(2026, 1, 1, 15, 0, 0, 0, time.Local).Unix()
 	last := first + int64(7*24*time.Hour/time.Second)
-	ticks := verticalGridTicks(first, last)
+	ticks := verticalGridTicks(first, last, nil)
 	if len(ticks) == 0 {
 		t.Fatal("no ticks returned for a 7-day span")
 	}
@@ -777,5 +777,51 @@ func TestTimeSeriesChartDrawsOverlayLinesWithALegend(t *testing.T) {
 	c.Draw(newP(surf, 240), th)
 	if countPainted(surf, 240, 100) <= countPainted(bare, 240, 100) {
 		t.Fatal("overlay not drawn")
+	}
+}
+
+// TestVerticalGridTicksFollowLocation proves day ticks land on midnight of the
+// zone asked for, not of the machine's: the same span has different ticks in
+// UTC and in a zone five and a half hours ahead, and a nil zone is time.Local.
+func TestVerticalGridTicksFollowLocation(t *testing.T) {
+	ist := time.FixedZone("IST", 5*3600+1800)
+	first := time.Date(2026, 1, 1, 15, 0, 0, 0, time.UTC).Unix()
+	last := first + int64(7*24*time.Hour/time.Second)
+	for _, loc := range []*time.Location{time.UTC, ist} {
+		ticks := verticalGridTicks(first, last, loc)
+		if len(ticks) == 0 {
+			t.Fatalf("%v: no ticks", loc)
+		}
+		for _, tk := range ticks {
+			if lt := time.Unix(tk, 0).In(loc); lt.Hour() != 0 || lt.Minute() != 0 {
+				t.Errorf("%v: tick %v is not midnight there", loc, lt)
+			}
+		}
+	}
+	u, i := verticalGridTicks(first, last, time.UTC), verticalGridTicks(first, last, ist)
+	if u[0] == i[0] {
+		t.Errorf("UTC and IST gave the same first tick %d", u[0])
+	}
+	l, n := verticalGridTicks(first, last, time.Local), verticalGridTicks(first, last, nil)
+	if len(l) != len(n) || l[0] != n[0] {
+		t.Errorf("nil zone %v differs from time.Local %v", n, l)
+	}
+}
+
+// TestTimeSeriesChartLocationLabelsAndNil proves the default time label is the
+// wall clock of Location, and that a nil Location keeps time.Local.
+func TestTimeSeriesChartLocationLabelsAndNil(t *testing.T) {
+	at := time.Date(2026, 1, 1, 23, 30, 0, 0, time.UTC).Unix()
+	c := &TimeSeriesChart{Location: time.UTC}
+	if got := c.formatTime(at); got != "Jan 1 23:30" {
+		t.Errorf("UTC label = %q", got)
+	}
+	c.Location = time.FixedZone("X", 2*3600)
+	if got := c.formatTime(at); got != "Jan 2 01:30" {
+		t.Errorf("+2h label = %q", got)
+	}
+	c.Location = nil
+	if got, want := c.formatTime(at), time.Unix(at, 0).Format("Jan 2 15:04"); got != want {
+		t.Errorf("nil Location label = %q, want local %q", got, want)
 	}
 }
