@@ -83,6 +83,8 @@ func populate(v any) {
 			f.SetInt(18)
 		case f.Type() == reflect.TypeOf([]string(nil)) && f.Len() == 0:
 			f.Set(reflect.ValueOf([]string{"one", "two", "three"}))
+		case f.Type() == reflect.TypeOf([]RangeSpan(nil)) && f.Len() == 0:
+			f.Set(reflect.ValueOf([]RangeSpan{{Start: 0, Size: 64, Label: "a"}, {Start: 128, Size: 64, Label: "b", Group: 1}}))
 		case f.Type() == reflect.TypeOf((*TreeNode)(nil)) && f.IsNil():
 			f.Set(reflect.ValueOf(&TreeNode{Label: "root", Expanded: true, Children: []*TreeNode{{Label: "a"}, {Label: "b"}}}))
 		}

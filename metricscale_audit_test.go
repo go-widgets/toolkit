@@ -310,6 +310,9 @@ func TestMetricScaleAudit(t *testing.T) {
 		{"PostCard", 280, 200, func() Widget { return &PostCard{} }},
 		{"PropertyGrid", 260, 200, func() Widget { return NewPropertyGrid() }},
 		{"RadarChart", 220, 220, func() Widget { return &RadarChart{} }},
+		{"RangeMap", 300, 80, func() Widget {
+			return NewRangeMap([]RangeSpan{{Start: 0, Size: 64, Label: "a"}, {Start: 128, Size: 64, Label: "b", Group: 1}})
+		}},
 		{"ScatterChart", 240, 160, func() Widget { return &ScatterChart{} }},
 		{"ScrollView", 220, 160, func() Widget { return &ScrollView{} }},
 		{"Skeleton", 220, 40, func() Widget { return &Skeleton{} }},

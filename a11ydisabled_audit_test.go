@@ -765,7 +765,7 @@ var disabledA11yExempt = exemptions(map[string][]string{
 		"Alert", "AreaChart", "ArticleCard", "Avatar", "Badge", "BarChart", "Card", "CardMeta", "ChatBubble", "Clock", "Logo",
 		"ContrastBadge", "Diff", "Gauge", "GroupCard", "Image", "Kbd", "Label", "LevelBar", "LineChart",
 		"LinkCard", "LoadMask", "MarkdownView", "MediaCard", "Notification", "PieChart", "PostCard",
-		"ProgressBar", "ProgressCircle", "RadarChart", "SelectionBox",
+		"ProgressBar", "ProgressCircle", "RadarChart", "RangeMap", "SelectionBox",
 		"ScatterChart", "SegmentedBar", "Sparkline", "Spinner", "Stat", "StackedBarChart", "TimeSeriesChart", "Timeline",
 		"Tooltip", "XYPlot",
 	},
