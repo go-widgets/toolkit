@@ -4,7 +4,11 @@
 
 package toolkit
 
-import "testing"
+import (
+	"testing"
+
+	"github.com/go-widgets/painter"
+)
 
 var dashboardTabs = []string{"Logs", "Inspect", "Environment", "Mounts", "Networks", "Stats", "Shell"}
 
@@ -96,13 +100,78 @@ func TestNotebookTabWidthsRegimes(t *testing.T) {
 	}
 }
 
-// TestNotebookInactiveTabInkContrast: an inactive tab's label is drawn in
-// theme.OnSurface (Draw, the same ink as the active tab) over theme.SurfaceAlt;
-// it is not a dimmed style, and the pair clears WCAG AA in the built-in themes.
+// inkFont wraps the current font and records the ink of every Draw call by text.
+type inkFont struct {
+	Font
+	ink map[string]RGBA
+}
+
+func (f *inkFont) Draw(p painter.Painter, x, y int, text string, ink RGBA) {
+	f.ink[text] = ink
+	f.Font.Draw(p, x, y, text, ink)
+}
+
+// TestNotebookInactiveTabInkContrast: the colour Draw ACTUALLY uses for an
+// inactive tab's label (recorded through the notebook's font) is the same as the
+// active tab's, theme.OnSurface (no dimmed style), and it clears WCAG AA over
+// the SurfaceAlt fill an inactive tab is painted on, in the built-in themes.
 func TestNotebookInactiveTabInkContrast(t *testing.T) {
 	for name, th := range map[string]*Theme{"light": DefaultLight(), "dark": DefaultDark()} {
-		if r := ContrastRatio(th.OnSurface, th.SurfaceAlt); r < 4.5 {
+		nb := tabFitNotebook(TabTop, 4000)
+		rec := &inkFont{Font: CurrentFont(), ink: map[string]RGBA{}}
+		nb.Font = rec
+		nb.Active().Set(0)
+		buf := makeSurface(400, 300)
+		nb.Draw(newP(buf, 400), th)
+		active, inactive := rec.ink[dashboardTabs[0]], rec.ink[dashboardTabs[1]]
+		if inactive != active || inactive != th.OnSurface {
+			t.Errorf("%s: inactive ink %v, active ink %v, want both OnSurface %v", name, inactive, active, th.OnSurface)
+		}
+		if r := ContrastRatio(inactive, th.SurfaceAlt); r < 4.5 {
 			t.Errorf("%s: inactive tab ink contrast %.2f, want >= 4.5", name, r)
 		}
+	}
+}
+
+// TestNotebookTabPaddingShrinksBeforeLabels: when the strip overflows even at
+// the labels-plus-padding width, the padding goes first: at scale 1 in a box
+// that holds the labels with a little room, every tab keeps its whole label.
+// (Shrinking everything in proportion gave "Environment" 63 px for a 66 px label
+// in a 300 px box.)
+func TestNotebookTabPaddingShrinksBeforeLabels(t *testing.T) {
+	defer SetMetricScale(1)
+	SetMetricScale(1)
+	nb := tabFitNotebook(TabTop, 300)
+	assertTabsHoldLabels(t, nb, "padding-first")
+	labels := 0
+	for _, tab := range nb.Tabs {
+		labels += nb.textWidth(tab.Label)
+	}
+	// and the labels themselves only shrink when they alone overflow.
+	nb.SetBounds(Rect{W: labels - 7, H: 200})
+	total := 0
+	for i, w := range nb.tabWidths() {
+		total += w
+		if w <= 0 {
+			t.Errorf("tab %d has width %d", i, w)
+		}
+	}
+	if total > labels-7 {
+		t.Errorf("strip is %d wide in a %d box", total, labels-7)
+	}
+}
+
+// TestNotebookTabWidthsAllocFree: Draw lays the strip out once and reuses the
+// buffer, so it allocates what it did before the labels were measured (4 with
+// seven tabs, v0.420.0), not once per tab.
+func TestNotebookTabWidthsAllocFree(t *testing.T) {
+	nb := tabFitNotebook(TabTop, 4000)
+	th := DefaultLight()
+	p := newP(makeSurface(4100, 300), 4100)
+	nb.Draw(p, th)
+	got := testing.AllocsPerRun(50, func() { nb.Draw(p, th) })
+	t.Logf("Draw with 7 tabs: %v allocations", got)
+	if got > 4 {
+		t.Errorf("Draw with 7 tabs allocates %v times, want at most 4", got)
 	}
 }

@@ -81,4 +81,7 @@ func TestNotebookTabsFitWidth(t *testing.T) {
 	if w := NewNotebook().tabWidths(); len(w) != 0 {
 		t.Fatalf("empty notebook tabWidths = %v, want none", w)
 	}
+	if w := NewNotebook().tabW(); w != scaled(NotebookTabWidth) {
+		t.Fatalf("empty notebook tabW = %d, want nominal %d", w, scaled(NotebookTabWidth))
+	}
 }
