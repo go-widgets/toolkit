@@ -59,6 +59,9 @@ type Notebook struct {
 	// stale value is harmless; at tabScroll == 0 the strip renders + hit-tests
 	// byte-identically to before scrolling existed.
 	tabScroll int
+
+	// tabBuf is tabWidths' reusable result (see there).
+	tabBuf []int
 }
 
 // Active is the active tab index as a shared [mvvm.Observable]: a host binds it
@@ -78,6 +81,9 @@ func (n *Notebook) Active() *mvvm.Observable[int] {
 const (
 	NotebookTabStripH = 24
 	NotebookTabWidth  = 80
+	// NotebookTabPad is the padding on each side of a horizontal tab's label
+	// (scaled), the least a tab leaves around its text.
+	NotebookTabPad = 8
 )
 
 // stripH is the effective tab-strip thickness -- the height of a Top/Bottom
@@ -106,11 +112,9 @@ func (n *Notebook) stripRect() Rect {
 	}
 }
 
-// tabW is the per-tab width for the horizontal (Top/Bottom) strips: the
-// nominal scaled(NotebookTabWidth), shrunk so that ALL tabs fit within the notebook's
-// width when there are too many to fit at the nominal width. Without this the
-// strip laid tabs at a fixed 80px each and overflowed the widget's box once
-// nTabs*80 exceeded Bounds().W (e.g. 4 tabs in a ~296px notebook).
+// tabW is the nominal per-tab width, the floor tabWidths gives every tab: the
+// scaled(NotebookTabWidth), capped at an equal share of the notebook's width so
+// that many tabs never ask for more than the box holds.
 func (n *Notebook) tabW() int {
 	nt := len(n.Tabs)
 	if nt == 0 {
@@ -123,13 +127,93 @@ func (n *Notebook) tabW() int {
 	return tw
 }
 
+// tabSpan is the i-th horizontal tab's offset along the strip and its width,
+// given the strip's widths ws (see tabWidths); i must index ws.
+func tabSpan(ws []int, i int) (x, w int) {
+	for _, v := range ws[:i] {
+		x += v
+	}
+	return x, ws[i]
+}
+
+// stripWidths is the layout tabRectIn needs: the horizontal widths for a
+// Top/Bottom strip, nil for a vertical one (whose tabs are all one width).
+// Compute it once per pass (Draw, tabAt) and hand it to every tabRectIn.
+func (n *Notebook) stripWidths() []int {
+	if n.TabSide == TabLeft || n.TabSide == TabRight {
+		return nil
+	}
+	return n.tabWidths()
+}
+
+// tabWidths is each horizontal tab's width. A tab is at least the nominal
+// scaled(NotebookTabWidth) and at least as wide as its label plus a scaled
+// padding on each side, measured in the widget's font at the CURRENT metric
+// scale (the old equal-slot layout ignored the label, so at 2x
+// "Environment" was clipped in a 150 px slot while "Shell" sat in empty space).
+// When those do not all fit the notebook's width the tabs shrink: first toward
+// their labels' widths (keeping every label whole), and only when even the
+// labels plus padding do not fit, the padding shrinks toward zero (the labels
+// stay whole), and only when the bare labels overflow do they shrink, in
+// proportion.
+//
+// The result lives in a buffer the notebook reuses: it is valid until the next
+// call, and a steady-state call allocates nothing (Draw and tabAt call it once).
+func (n *Notebook) tabWidths() []int {
+	nt := len(n.Tabs)
+	if cap(n.tabBuf) < nt {
+		n.tabBuf = make([]int, nt)
+	}
+	out := n.tabBuf[:nt]
+	nom := n.tabW()
+	pad := 2 * scaled(NotebookTabPad)
+	// out[i] first holds the label's own width.
+	sumLabel, sumNeed, sumWant := 0, 0, 0
+	for i, tab := range n.Tabs {
+		out[i] = n.textWidth(tab.Label)
+		sumLabel += out[i]
+		sumNeed += out[i] + pad
+		sumWant += max(out[i]+pad, nom)
+	}
+	avail := max(0, n.Bounds().W) // so the proportional case below has sumLabel > 0
+	switch {
+	case sumWant <= avail:
+		for i := range out {
+			out[i] = max(out[i]+pad, nom)
+		}
+	case sumNeed <= avail:
+		// slack between "all labels whole" and "all nominal", shared by how much
+		// each tab wants beyond its label.
+		extra := avail - sumNeed
+		for i := range out {
+			need := out[i] + pad
+			out[i] = need + extra*(max(need, nom)-need)/(sumWant-sumNeed)
+		}
+	case sumLabel <= avail:
+		// padding shrinks first, evenly, toward zero.
+		share := (avail - sumLabel) / nt
+		for i := range out {
+			out[i] += share
+		}
+	default:
+		for i := range out {
+			out[i] = out[i] * avail / sumLabel
+		}
+	}
+	return out
+}
+
 // tabRect is the i-th tab's rect (in surface coordinates).
-func (n *Notebook) tabRect(i int) Rect {
+func (n *Notebook) tabRect(i int) Rect { return n.tabRectIn(i, n.stripWidths()) }
+
+// tabRectIn is tabRect for a strip layout ws already computed by stripWidths,
+// so a loop over the tabs measures the labels once, not once per tab.
+func (n *Notebook) tabRectIn(i int, ws []int) Rect {
 	r := n.Bounds()
 	switch n.TabSide {
 	case TabBottom:
-		tw := n.tabW()
-		return Rect{X: r.X + i*tw, Y: r.Y + r.H - n.stripH(), W: tw, H: n.stripH()}
+		x, tw := tabSpan(ws, i)
+		return Rect{X: r.X + x, Y: r.Y + r.H - n.stripH(), W: tw, H: n.stripH()}
 	case TabLeft:
 		ty := r.Y + (i-n.clampedTabScroll())*n.stripH()
 		return Rect{X: r.X, Y: ty, W: scaled(NotebookTabWidth), H: n.stripH()}
@@ -137,8 +221,8 @@ func (n *Notebook) tabRect(i int) Rect {
 		ty := r.Y + (i-n.clampedTabScroll())*n.stripH()
 		return Rect{X: r.X + r.W - scaled(NotebookTabWidth), Y: ty, W: scaled(NotebookTabWidth), H: n.stripH()}
 	default: // TabTop
-		tw := n.tabW()
-		return Rect{X: r.X + i*tw, Y: r.Y, W: tw, H: n.stripH()}
+		x, tw := tabSpan(ws, i)
+		return Rect{X: r.X + x, Y: r.Y, W: tw, H: n.stripH()}
 	}
 }
 
@@ -238,8 +322,9 @@ func (n *Notebook) bodyRect() Rect {
 
 // tabAt returns the tab index at a surface point, or -1.
 func (n *Notebook) tabAt(px, py int) int {
+	ws := n.stripWidths()
 	for i := range n.Tabs {
-		if n.tabRect(i).Contains(px, py) {
+		if n.tabRectIn(i, ws).Contains(px, py) {
 			return i
 		}
 	}
@@ -276,15 +361,16 @@ func (n *Notebook) AddTab(label string, page Widget) {
 
 // Draw paints the strip (on the chosen side) + the active page. The whole
 // render is clipped to Bounds() so nothing ever escapes the widget's box (a
-// defence-in-depth over tabW's fit-to-width), and the active page is clipped to
+// defence-in-depth over tabWidths' fit-to-width), and the active page is clipped to
 // its body rect so an oversized page cannot paint over the tab strip.
 func (n *Notebook) Draw(p painter.Painter, theme *Theme) {
 	withClip(p, n.Bounds(), func() {
 		strip := n.stripRect()
 		active := n.Active().Get()
 		fillRect(p, strip.X, strip.Y, strip.W, strip.H, theme.SurfaceAlt)
+		ws := n.stripWidths()
 		for i, tab := range n.Tabs {
-			tr := n.tabRect(i)
+			tr := n.tabRectIn(i, ws)
 			fill := theme.SurfaceAlt
 			if i == active {
 				fill = theme.Surface
