@@ -5,6 +5,8 @@
 package toolkit
 
 import (
+	"crypto/sha256"
+	"fmt"
 	"testing"
 
 	"github.com/go-widgets/painter"
@@ -95,6 +97,24 @@ func viewBoxOrPanic(t *testing.T, name, doc string) (w, h float64) {
 		}
 	}()
 	return svgViewBoxSize(doc)
+}
+
+// TestIconMetaCacheIsBounded: a stream of distinct documents cannot grow the
+// metadata cache past iconMetaMax, and a document seen again after the reset
+// is still scanned correctly.
+func TestIconMetaCacheIsBounded(t *testing.T) {
+	for i := 0; i < iconMetaMax+10; i++ {
+		doc := fmt.Sprintf(`<svg viewBox="0 0 %d 4"/>`, i+1)
+		if m := cachedIconMeta(doc, sha256.Sum256([]byte(doc))); m.vbW != float64(i+1) || m.vbH != 4 {
+			t.Fatalf("doc %d: meta %+v", i, m)
+		}
+	}
+	iconMetaCache.Lock()
+	n := len(iconMetaCache.m)
+	iconMetaCache.Unlock()
+	if n > iconMetaMax {
+		t.Errorf("cache holds %d entries, bound is %d", n, iconMetaMax)
+	}
 }
 
 // TestSVGIconWithoutViewBoxIsCentred: the glyph of a document with no viewBox
