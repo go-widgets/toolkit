@@ -206,12 +206,18 @@ empty of work and avoids importing packages whose `init` drags code in:
   1.32 MB gzipped (5.87 → 4.75 MB raw). An icon-only bar button draws its
   glyph at a fraction of the button with `SVGGlyph(svg, num, den)`; a small
   Tabler set is in `github.com/go-widgets/tabler-icons`. An icon is drawn
-  **fitted and centred in the box it is handed, aspect kept** (SVG 2 §8.6,
-  `meet`): a square glyph in a 40x18 slot is 18x18, never stretched. The box is
+  **fitted and centred in the box it is handed, aspect kept** (SVG 2 §8.7,
+  `meet`): a square glyph in a 40x18 slot is 18x18, never stretched (a root
+  `preserveAspectRatio="none"` stretches it over the box instead, rasterised at least box-sized per axis and
+  only ever shrunk). The root is found by local name (`<svg:svg>` too) within
+  its first 64 KiB; viewBox entities are decoded, NaN/Inf mean no viewBox, and
+  `defer none` is not accepted (SVG 2 has no `defer`). The box is
   in device pixels like every rect; a HiDPI host hands its logical size times
   the pixel ratio (`18 * ratio`), so the glyph is the same logical size at any
-  ratio. The glyph fills the box it is given: to draw an 18-px icon in a
-  32-px row, pass an 18-px box, not the row.
+  ratio. The glyph is as large as the box allows: to draw an 18-px icon in a
+  32-px row, pass an 18-px box, not the row. Only an SVG whose root `<svg>` has
+  a `viewBox` is sized to the box; one without renders at the rasteriser's
+  default scale (2) and is centred, scaled down only if it is larger.
 
 Measured with `go build -ldflags=-dumpdep` on a `GOOS=js GOARCH=wasm` program
 that draws one `Label` (`-ldflags="-s -w"`, gzip -9):
