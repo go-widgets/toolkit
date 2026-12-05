@@ -1,0 +1,91 @@
+// Copyright (c) 2026 the go-widgets/toolkit authors. All rights reserved.
+// Use of this source code is governed by a BSD-3-Clause license that can be
+// found in the LICENSE file at the root of this repository.
+
+package toolkit
+
+import (
+	"testing"
+
+	"github.com/go-widgets/painter"
+)
+
+// TestBuiltinIconDrawAllocs: a draw through drawBuiltinIcon builds the drawer
+// on every call, so the viewBox scan must not allocate per frame (it is
+// cached with the document): at most 2 allocations per draw.
+func TestBuiltinIconDrawAllocs(t *testing.T) {
+	buf := make([]byte, 20*20*4)
+	p := painter.NewPixelPainter(buf, 20, 20)
+	r := Rect{W: 20, H: 20}
+	drawBuiltinIcon(p, r, "folder", RGBA{A: 255}) // warm the raster cache
+	if n := testing.AllocsPerRun(100, func() { drawBuiltinIcon(p, r, "folder", RGBA{A: 255}) }); n > 2 {
+		t.Errorf("%v allocs per draw, want <= 2", n)
+	}
+}
+
+// TestSVGIconPreserveAspectRatioNone: SVG 2 §8.7 -- a root
+// preserveAspectRatio="none" stretches the viewBox over the box; anything
+// else keeps the default xMidYMid meet.
+func TestSVGIconPreserveAspectRatioNone(t *testing.T) {
+	const none = `<svg viewBox="0 0 10 10" preserveAspectRatio="none" xmlns="http://www.w3.org/2000/svg"><rect width="10" height="10" fill="#f00"/></svg>`
+	const meet = `<svg viewBox="0 0 10 10" preserveAspectRatio="xMinYMin meet" xmlns="http://www.w3.org/2000/svg"><rect width="10" height="10" fill="#f00"/></svg>`
+	r := Rect{W: 40, H: 18}
+	if _, _, w, h := iconInkBox(SVGIcon(none), 40, 18, r); w != 40 || h != 18 {
+		t.Errorf("none: glyph is %dx%d, want the 40x18 box", w, h)
+	}
+	if _, _, w, h := iconInkBox(SVGIcon(meet), 40, 18, r); w != 18 || h != 18 {
+		t.Errorf("meet: glyph is %dx%d, want 18x18", w, h)
+	}
+}
+
+// TestSVGIconViewBoxFromRootOnly: only the root <svg>'s viewBox sizes the
+// icon, never a nested <svg> or <symbol> that comes first in the text, and a
+// comment or prolog before the root is skipped.
+func TestSVGIconViewBoxFromRootOnly(t *testing.T) {
+	for _, tc := range []struct {
+		name, doc string
+		w, h      float64
+	}{
+		{"root after prolog", `<?xml version="1.0"?><!DOCTYPE svg><!-- <svg viewBox="0 0 1 1"> --><svg  xmlns="x" viewBox="0 0 24 12"/>`, 24, 12},
+		{"nested svg first", `<svg xmlns="x"><svg viewBox="0 0 1 1"/><symbol viewBox="0 0 2 2"/></svg>`, 0, 0},
+		{"nested then root attr", `<svg xmlns="x" data-x='>' viewBox="0 0 24 12"><symbol viewBox="0 0 2 2"/></svg>`, 24, 12},
+		{"not an svg root", `<g viewBox="0 0 5 5"/>`, 0, 0},
+		{"svgx is not svg", `<svgx viewBox="0 0 5 5"/>`, 0, 0},
+		{"no element", `plain text`, 0, 0},
+		{"unterminated tag", `<svg viewBox="0 0 5 5"`, 0, 0},
+		{"unterminated comment", `<!-- <svg viewBox="0 0 5 5">`, 0, 0},
+		{"unterminated prolog", `<?xml`, 0, 0},
+		{"viewBoxx is not viewBox", `<svg data-viewBox="0 0 5 5" viewBoxx="0 0 6 6"/>`, 0, 0},
+		{"unquoted value", `<svg viewBox=0 viewBox2="1"/>`, 0, 0},
+		{"valueless attr", `<svg hidden viewBox = "0 0 3 4"/>`, 3, 4},
+		{"stray equals", `<svg ="x" viewBox="0 0 3 4"/>`, 0, 0},
+		{"unterminated name", `<svg hidden`, 0, 0},
+		{"unterminated value", `<svg viewBox="0 0 3 4/>`, 0, 0},
+	} {
+		w, h := svgViewBoxSize(tc.doc)
+		if w != tc.w || h != tc.h {
+			t.Errorf("%s: svgViewBoxSize = %g x %g, want %g x %g", tc.name, w, h, tc.w, tc.h)
+		}
+	}
+	// the sized raster follows the root too: the nested 1x1 must not decide it.
+	const doc = `<svg xmlns="http://www.w3.org/2000/svg"><svg viewBox="0 0 1 1"/><rect width="10" height="10"/></svg>`
+	if s := iconScale(doc, 16); s != 0 {
+		t.Errorf("iconScale used a nested viewBox: %g", s)
+	}
+}
+
+// TestSVGIconWithoutViewBoxIsCentred: the glyph of a document with no viewBox
+// (drawn at the rasteriser's default scale) is centred in its box whether it
+// is fitted down (small box) or smaller than the box (large box).
+func TestSVGIconWithoutViewBoxIsCentred(t *testing.T) {
+	const doc = `<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16"><rect width="16" height="16" fill="#f00"/></svg>`
+	for _, box := range []Rect{{X: 3, Y: 5, W: 48, H: 8}, {X: 3, Y: 5, W: 8, H: 48}, {X: 3, Y: 5, W: 200, H: 150}} {
+		x, y, w, h := iconInkBox(SVGIcon(doc), 260, 260, box)
+		if w == 0 || w != h {
+			t.Fatalf("box %v: glyph %dx%d, want a square", box, w, h)
+		}
+		if x*2+w != box.X*2+box.W || y*2+h != box.Y*2+box.H {
+			t.Errorf("box %v: glyph at %d,%d size %d not centred", box, x, y, w)
+		}
+	}
+}

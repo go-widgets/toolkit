@@ -30,7 +30,7 @@ func iconInkBox(draw func(painter.Painter, Rect, RGBA), cw, ch int, r Rect) (x, 
 	return x0, y0, x1 - x0 + 1, y1 - y0 + 1
 }
 
-// TestSVGIconKeepsAspectAndLogicalSize: an icon is fitted (SVG 2 §8.6, meet) and
+// TestSVGIconKeepsAspectAndLogicalSize: an icon is fitted (SVG 2 §8.7, meet) and
 // centred in the box it is handed, never stretched, and a HiDPI host that
 // hands the same LOGICAL box scaled by its pixel ratio gets the same logical
 // glyph (twice the device pixels at ratio 2). The solid square fills its

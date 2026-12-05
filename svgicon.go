@@ -36,12 +36,16 @@ func drawBuiltinIcon(p painter.Painter, r Rect, name string, ink RGBA) {
 // it is handed, fitted and centred with its own aspect kept (a square glyph in
 // a 40x18 box is 18x18, never stretched to 40x18; sizes are device pixels, so a
 // HiDPI host hands the logical box times its ratio) — for a [TreeTableNode.Icon], or anywhere a
-// func(painter.Painter, Rect, RGBA) drawer is wanted. The SVG is rasterised
-// ONCE per (document, ink, box size) at the box's own size — anti-aliased by
-// the rasteriser at the pixels it will be shown at, so a HiDPI host (a larger
-// box under a larger MetricScale) gets a sharper glyph, not an enlarged one —
-// and cached; each draw blits the cached bitmap 1:1, so a file tree can show a
-// real icon-pack glyph without re-parsing the SVG every frame.
+// func(painter.Painter, Rect, RGBA) drawer is wanted. A root
+// preserveAspectRatio="none" (SVG 2 §8.7) stretches the viewBox over the box
+// instead. The SVG is rasterised ONCE per (document, ink, box size) at the
+// size that fits the box — anti-aliased by the rasteriser at the pixels it will
+// be shown at, so a HiDPI host (a larger box under a larger MetricScale) gets a
+// sharper glyph, not an enlarged one — and cached; each draw blits the cached
+// bitmap 1:1, so a file tree can show a real icon-pack glyph without
+// re-parsing the SVG every frame. A document with no viewBox on its root
+// <svg> has no size to fit: it renders at the rasteriser's default scale and is
+// centred (scaled down, aspect kept, only when that is larger than the box).
 //
 // ink recolours the SVG's default / currentColor fills; a pack whose icons carry
 // their own colours keeps them. A document that fails to parse, is refused by
@@ -54,7 +58,7 @@ func drawBuiltinIcon(p painter.Painter, r Rect, name string, ink RGBA) {
 // painter.ImagePainter — both do).
 func SVGIcon(doc string) func(p painter.Painter, r Rect, ink RGBA) {
 	sum := sha256.Sum256([]byte(doc))
-	vbW, vbH := svgViewBoxSize(doc)
+	meta := cachedIconMeta(doc, sum)
 	return func(p painter.Painter, r Rect, ink RGBA) {
 		if r.W <= 0 || r.H <= 0 {
 			return
@@ -63,29 +67,77 @@ func SVGIcon(doc string) func(p painter.Painter, r Rect, ink RGBA) {
 		if !ok {
 			return
 		}
-		ras := rasterizeIconSum(doc, sum, ink, iconFitPx(r, vbW, vbH))
+		fit := r
+		if meta.stretch {
+			// "none": rasterise uniformly at the longer side, stretch over r below.
+			fit = Rect{W: max(r.W, r.H), H: max(r.W, r.H)}
+		}
+		ras := rasterizeIconSum(doc, sum, ink, iconFitPx(fit, meta.vbW, meta.vbH))
 		if ras.pix == nil {
 			return
 		}
 		// The raster is the largest size of the SVG's own aspect that fits the
-		// box (SVG 2 §8.6, preserveAspectRatio "xMidYMid meet"), so the blit is
+		// box (SVG 2 §8.7, preserveAspectRatio "xMidYMid meet"), so the blit is
 		// 1:1 and centred, never stretched: DrawImage samples nearest-neighbour,
 		// and squeezing a 64-px raster into a 14-px box dropped most of each
 		// stroke -- the jagged icons a HiDPI-aware host still showed.
 		dst := Rect{X: r.X + (r.W-ras.w)/2, Y: r.Y + (r.H-ras.h)/2, W: ras.w, H: ras.h}
-		if ras.w > r.W || ras.h > r.H {
+		switch {
+		case meta.stretch:
+			dst = r
+		case ras.w > r.W || ras.h > r.H:
 			// no viewBox: the rasteriser's default size; scale it to fit, keeping
 			// its aspect, rather than stretching it over the box.
-			w, h := r.W, r.H
-			if ras.w*r.H > ras.h*r.W { // wider than the box: width-bound
-				h = max(ras.h*r.W/ras.w, 1)
-			} else {
-				w = max(ras.w*r.H/ras.h, 1)
-			}
+			w, h := fitRasterInto(ras.w, ras.h, r.W, r.H)
 			dst = Rect{X: r.X + (r.W-w)/2, Y: r.Y + (r.H-h)/2, W: w, H: h}
 		}
 		ip.DrawImage(dst, ras.pix, ras.w, ras.h)
 	}
+}
+
+// fitRasterInto is the size of a w x h raster scaled down into a bw x bh box
+// with its aspect kept, at least 1 x 1. The cross products are int64: on a
+// 32-bit int, w*bh wraps for a box a few thousand times larger than the raster.
+func fitRasterInto(w, h, bw, bh int) (int, int) {
+	if int64(w)*int64(bh) > int64(h)*int64(bw) { // wider than the box: width-bound
+		return bw, max(int(int64(h)*int64(bw)/int64(w)), 1)
+	}
+	return max(int(int64(w)*int64(bh)/int64(h)), 1), bh
+}
+
+// iconMeta is what the drawer needs from the document's root <svg>.
+type iconMeta struct {
+	vbW, vbH float64 // root viewBox size, 0 when absent or unreadable
+	stretch  bool    // root preserveAspectRatio="none" with a readable viewBox
+}
+
+// iconMetaCache holds the scanned metadata per document digest, so a drawer
+// rebuilt every frame (drawBuiltinIcon, iconoir.Draw) does not rescan the
+// document. It is cleared when it passes iconMetaMax entries: a stream of
+// distinct server documents cannot grow it without bound.
+var iconMetaCache = struct {
+	sync.Mutex
+	m map[[sha256.Size]byte]iconMeta
+}{m: map[[sha256.Size]byte]iconMeta{}}
+
+const iconMetaMax = 4096
+
+func cachedIconMeta(doc string, sum [sha256.Size]byte) iconMeta {
+	iconMetaCache.Lock()
+	defer iconMetaCache.Unlock()
+	if m, ok := iconMetaCache.m[sum]; ok {
+		return m
+	}
+	if len(iconMetaCache.m) >= iconMetaMax {
+		clear(iconMetaCache.m)
+	}
+	root := svgRootAttrs(doc)
+	m := iconMeta{}
+	m.vbW, m.vbH = viewBoxFields(root["viewBox"])
+	par := strings.Fields(root["preserveAspectRatio"])
+	m.stretch = m.vbW > 0 && len(par) > 0 && par[0] == "none"
+	iconMetaCache.m[sum] = m
+	return m
 }
 
 // maxIconPx bounds the raster an icon box may ask for (a 512-px icon is
@@ -96,7 +148,10 @@ const maxIconPx = 512
 // fitted (aspect kept) into box r, bounded. A box that is not the viewBox's
 // shape is fitted on its limiting side, not filled on its longer one: a square
 // glyph in a 40x20 box is 20 px, not 40 px squeezed to 20. Without a readable
-// viewBox (vbW or vbH <= 0) the box's shorter side is used.
+// viewBox (vbW or vbH <= 0) the box's shorter side is only the REQUESTED size:
+// the rasteriser ignores it for such a document (iconScale is 0) and renders
+// at its own default scale of 2, which SVGIcon then centres, or scales down to
+// fit when it is larger than the box.
 func iconFitPx(r Rect, vbW, vbH float64) int {
 	side := float64(min(r.W, r.H))
 	if vbW > 0 && vbH > 0 {
@@ -249,8 +304,8 @@ func iconScale(doc string, px float64) float64 {
 	return 0 // svg.Rasterize treats <=0 as its default scale
 }
 
-// svgViewBoxLongestSide reads the width/height of the first viewBox attribute in
-// doc and returns the larger, or 0 when there is no readable "viewBox=\"minX minY
+// svgViewBoxLongestSide reads the width/height of the root <svg>'s viewBox and
+// returns the larger, or 0 when there is no readable "viewBox=\"minX minY
 // w h\"". It is a light string scan, not an XML parse — enough to size the raster.
 func svgViewBoxLongestSide(doc string) float64 {
 	w, h := svgViewBoxSize(doc)
@@ -260,25 +315,89 @@ func svgViewBoxLongestSide(doc string) float64 {
 	return h
 }
 
-// svgViewBoxSize is the width and height of doc's first viewBox, or 0, 0 when
-// there is none or it is unreadable.
+// svgViewBoxSize is the width and height of the root <svg>'s viewBox, or 0, 0
+// when there is none or it is unreadable. A viewBox on a nested <svg> or a
+// <symbol> is not the document's.
 func svgViewBoxSize(doc string) (w, h float64) {
-	i := strings.Index(doc, "viewBox")
-	if i < 0 {
-		return 0, 0
+	return viewBoxFields(svgRootAttrs(doc)["viewBox"])
+}
+
+// svgRootAttrs scans doc's root element, if it is an <svg>, and returns its
+// attributes (quoted values only). Comments, the XML declaration and the
+// doctype before the root are skipped; anything malformed yields nil.
+func svgRootAttrs(doc string) map[string]string {
+	i := 0
+	for {
+		j := strings.IndexByte(doc[i:], '<')
+		if j < 0 {
+			return nil
+		}
+		i += j
+		rest := doc[i:]
+		switch {
+		case strings.HasPrefix(rest, "<!--"):
+			end := strings.Index(rest[4:], "-->")
+			if end < 0 {
+				return nil
+			}
+			i += 4 + end + 3
+		case strings.HasPrefix(rest, "<?"), strings.HasPrefix(rest, "<!"):
+			end := strings.IndexByte(rest, '>')
+			if end < 0 {
+				return nil
+			}
+			i += end + 1
+		default:
+			return svgStartTagAttrs(rest)
+		}
 	}
-	rest := doc[i+len("viewBox"):]
-	q := strings.IndexAny(rest, `"'`)
-	if q < 0 {
-		return 0, 0
+}
+
+// svgStartTagAttrs parses the attributes of the start tag at the head of s when
+// that tag is <svg ...>; nil otherwise or when the tag never closes.
+func svgStartTagAttrs(s string) map[string]string {
+	s, ok := strings.CutPrefix(s, "<svg")
+	if !ok || s == "" || !strings.ContainsRune(" \t\r\n/>", rune(s[0])) {
+		return nil // not <svg>: "<g", or "<svgx" whose name continues
 	}
-	quote := rest[q]
-	rest = rest[q+1:]
-	closeAt := strings.IndexByte(rest, quote)
-	if closeAt < 0 {
-		return 0, 0
+	attrs := map[string]string{}
+	for {
+		s = strings.TrimLeft(s, " \t\r\n/")
+		if s == "" {
+			return nil
+		}
+		if s[0] == '>' {
+			return attrs
+		}
+		n := strings.IndexAny(s, "= \t\r\n/>")
+		if n < 0 {
+			return nil
+		}
+		if n == 0 {
+			return nil // a stray "="
+		}
+		name := s[:n]
+		s = strings.TrimLeft(s[n:], " \t\r\n")
+		if s == "" || s[0] != '=' {
+			continue // a valueless attribute
+		}
+		s = strings.TrimLeft(s[1:], " \t\r\n")
+		if s == "" || (s[0] != '"' && s[0] != '\'') {
+			return nil
+		}
+		end := strings.IndexByte(s[1:], s[0])
+		if end < 0 {
+			return nil
+		}
+		attrs[name] = s[1 : 1+end]
+		s = s[1+end+1:]
 	}
-	fields := strings.Fields(strings.ReplaceAll(rest[:closeAt], ",", " "))
+}
+
+// viewBoxFields reads "minX minY w h" (spaces and/or commas) and returns the
+// width and height, or 0, 0 when it is not four numbers with a positive size.
+func viewBoxFields(v string) (w, h float64) {
+	fields := strings.Fields(strings.ReplaceAll(v, ",", " "))
 	if len(fields) != 4 {
 		return 0, 0
 	}
