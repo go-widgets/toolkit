@@ -109,6 +109,21 @@ func (n *Notebook) stripRect() Rect {
 	}
 }
 
+// tabW is the nominal per-tab width, the floor tabWidths gives every tab: the
+// scaled(NotebookTabWidth), capped at an equal share of the notebook's width so
+// that many tabs never ask for more than the box holds.
+func (n *Notebook) tabW() int {
+	nt := len(n.Tabs)
+	if nt == 0 {
+		return scaled(NotebookTabWidth)
+	}
+	tw := scaled(NotebookTabWidth)
+	if fit := n.Bounds().W / nt; fit < tw {
+		tw = fit
+	}
+	return tw
+}
+
 // tabSpan is the i-th horizontal tab's offset along the strip and its width
 // (see tabWidths); i must index n.Tabs.
 func (n *Notebook) tabSpan(i int) (x, w int) {
@@ -129,7 +144,7 @@ func (n *Notebook) tabSpan(i int) (x, w int) {
 // labels do not fit, in proportion to them.
 func (n *Notebook) tabWidths() []int {
 	nt := len(n.Tabs)
-	nom := scaled(NotebookTabWidth)
+	nom := n.tabW()
 	pad := scaled(NotebookTabPad)
 	need := make([]int, nt)
 	want := make([]int, nt)
