@@ -7,6 +7,7 @@ package toolkit
 import (
 	"crypto/sha256"
 	"fmt"
+	"strings"
 	"testing"
 
 	"github.com/go-widgets/painter"
@@ -114,6 +115,90 @@ func TestIconMetaCacheIsBounded(t *testing.T) {
 	iconMetaCache.Unlock()
 	if n > iconMetaMax {
 		t.Errorf("cache holds %d entries, bound is %d", n, iconMetaMax)
+	}
+	// a document seen before the reset is scanned again, correctly.
+	const first = `<svg viewBox="0 0 1 4"/>`
+	if m := cachedIconMeta(first, sha256.Sum256([]byte(first))); m.vbW != 1 || m.vbH != 4 {
+		t.Errorf("re-query after the reset: meta %+v", m)
+	}
+}
+
+// TestSVGIconNamespacedRoot: a root under a prefix (<svg:svg>) is the root, as
+// the rasteriser reads it by local name; attributes too.
+func TestSVGIconNamespacedRoot(t *testing.T) {
+	for _, tc := range []struct {
+		name, doc string
+		w, h      float64
+	}{
+		{"prefixed", `<svg:svg xmlns:svg="http://www.w3.org/2000/svg" viewBox="0 0 24 12"/>`, 24, 12},
+		{"prefixed attr", `<s:svg xmlns:s="x" s:viewBox="0 0 5 6"/>`, 5, 6},
+		{"prefixed not svg", `<svg:g viewBox="0 0 5 5"/>`, 0, 0},
+		{"prefix only", `<svg:/>`, 0, 0},
+		{"svgx under prefix", `<a:svgx viewBox="0 0 5 5"/>`, 0, 0},
+		{"entity in value", `<svg viewBox="0 0 &#50;4 &#x31;2"/>`, 24, 12},
+		{"NaN", `<svg viewBox="0 0 NaN 4"/>`, 0, 0},
+		{"NaN height", `<svg viewBox="0 0 4 nan"/>`, 0, 0},
+		{"Inf", `<svg viewBox="0 0 +Inf 4"/>`, 0, 0},
+		{"Inf height", `<svg viewBox="0 0 4 Inf"/>`, 0, 0},
+	} {
+		w, h := viewBoxOrPanic(t, tc.name, tc.doc)
+		if w != tc.w || h != tc.h {
+			t.Errorf("%s: svgViewBoxSize = %g x %g, want %g x %g", tc.name, w, h, tc.w, tc.h)
+		}
+	}
+	// the pixels agree: a prefixed root is fitted by its viewBox like <svg>.
+	const doc = `<svg:svg xmlns:svg="http://www.w3.org/2000/svg" viewBox="0 0 10 10"><svg:rect width="10" height="10" fill="#f00"/></svg:svg>`
+	if _, _, w, h := iconInkBox(SVGIcon(doc), 40, 18, Rect{W: 40, H: 18}); w != 18 || h != 18 {
+		t.Errorf("prefixed root: glyph is %dx%d, want 18x18", w, h)
+	}
+}
+
+// TestSVGScanIsBounded: the root start tag is looked for in the first
+// svgScanMax bytes only, so a huge document costs a bounded scan (and holds no
+// lock while it is scanned).
+func TestSVGScanIsBounded(t *testing.T) {
+	pad := func(n int) string { return "<!--" + strings.Repeat("x", n) + "-->" }
+	const root = `<svg viewBox="0 0 3 4"/>`
+	if w, h := svgViewBoxSize(pad(svgScanMax/2) + root); w != 3 || h != 4 {
+		t.Errorf("root within the prefix: %g x %g, want 3 x 4", w, h)
+	}
+	if w, h := svgViewBoxSize(pad(svgScanMax) + root); w != 0 || h != 0 {
+		t.Errorf("root past the prefix: %g x %g, want none", w, h)
+	}
+	big := pad(5<<20) + root
+	if m := cachedIconMeta(big, sha256.Sum256([]byte(big))); m.vbW != 0 {
+		t.Errorf("5 MB document: meta %+v, want no viewBox", m)
+	}
+}
+
+// TestPreserveAspectNone: only an align of none stretches; SVG 2 §8.7 has no
+// "defer", so "defer none" is not none.
+func TestPreserveAspectNone(t *testing.T) {
+	for v, want := range map[string]bool{"none": true, "none slice": true, "  none ": true, "": false, "xMidYMid": false, "defer none": false, "None": false} {
+		if got := preserveAspectIsNone(v); got != want {
+			t.Errorf("preserveAspectIsNone(%q) = %v, want %v", v, got, want)
+		}
+	}
+}
+
+// TestIconCoverPx: the "none" raster covers the box on both axes (the blit may
+// only shrink), whatever the viewBox shape and the box shape.
+func TestIconCoverPx(t *testing.T) {
+	for _, tc := range []struct {
+		r        Rect
+		vbW, vbH float64
+	}{
+		{Rect{W: 40, H: 18}, 10, 10}, {Rect{W: 10, H: 40}, 20, 10}, {Rect{W: 40, H: 10}, 10, 20},
+		{Rect{W: 7, H: 7}, 24, 12}, {Rect{W: 30, H: 30}, 3, 1},
+	} {
+		px := iconCoverPx(tc.r, tc.vbW, tc.vbH)
+		s := float64(px) / max(tc.vbW, tc.vbH)
+		if tc.vbW*s < float64(tc.r.W)-0.5 || tc.vbH*s < float64(tc.r.H)-0.5 {
+			t.Errorf("box %v viewBox %gx%g: raster %gx%g does not cover the box", tc.r, tc.vbW, tc.vbH, tc.vbW*s, tc.vbH*s)
+		}
+	}
+	if px := iconCoverPx(Rect{W: 5000, H: 5000}, 1, 1); px != maxIconPx {
+		t.Errorf("unbounded cover size %d, want %d", px, maxIconPx)
 	}
 }
 

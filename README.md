@@ -208,7 +208,10 @@ empty of work and avoids importing packages whose `init` drags code in:
   Tabler set is in `github.com/go-widgets/tabler-icons`. An icon is drawn
   **fitted and centred in the box it is handed, aspect kept** (SVG 2 §8.7,
   `meet`): a square glyph in a 40x18 slot is 18x18, never stretched (a root
-  `preserveAspectRatio="none"` stretches it over the box instead). The box is
+  `preserveAspectRatio="none"` stretches it over the box instead, rasterised at least box-sized per axis and
+  only ever shrunk). The root is found by local name (`<svg:svg>` too) within
+  its first 64 KiB; viewBox entities are decoded, NaN/Inf mean no viewBox, and
+  `defer none` is not accepted (SVG 2 has no `defer`). The box is
   in device pixels like every rect; a HiDPI host hands its logical size times
   the pixel ratio (`18 * ratio`), so the glyph is the same logical size at any
   ratio. The glyph is as large as the box allows: to draw an 18-px icon in a

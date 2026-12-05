@@ -7,7 +7,9 @@ package toolkit
 import (
 	"container/list"
 	"crypto/sha256"
+	"html"
 	"image/color"
+	"math"
 	"strconv"
 	"strings"
 	"sync"
@@ -38,7 +40,11 @@ func drawBuiltinIcon(p painter.Painter, r Rect, name string, ink RGBA) {
 // HiDPI host hands the logical box times its ratio) — for a [TreeTableNode.Icon], or anywhere a
 // func(painter.Painter, Rect, RGBA) drawer is wanted. A root
 // preserveAspectRatio="none" (SVG 2 §8.7) stretches the viewBox over the box
-// instead. The SVG is rasterised ONCE per (document, ink, box size) at the
+// instead: the rasteriser has one uniform scale, so it is rasterised with both
+// axes at least the box and the blit only shrinks (never an enlarged bitmap).
+// The root is read by local name (<svg:svg> works), in the first 64 KiB only;
+// viewBox entities are decoded, NaN/Inf mean no viewBox, and SVG 2 has no
+// "defer", so "defer none" is not none. The SVG is rasterised ONCE per (document, ink, box size) at the
 // size that fits the box — anti-aliased by the rasteriser at the pixels it will
 // be shown at, so a HiDPI host (a larger box under a larger MetricScale) gets a
 // sharper glyph, not an enlarged one — and cached; each draw blits the cached
@@ -67,20 +73,24 @@ func SVGIcon(doc string) func(p painter.Painter, r Rect, ink RGBA) {
 		if !ok {
 			return
 		}
-		fit := r
+		px := iconFitPx(r, meta.vbW, meta.vbH)
 		if meta.stretch {
-			// "none": rasterise uniformly at the longer side, stretch over r below.
-			fit = Rect{W: max(r.W, r.H), H: max(r.W, r.H)}
+			// "none": the rasteriser has one uniform scale (svg.Options.Scale), no
+			// per-axis one, so rasterise uniformly with BOTH axes at least the
+			// box's and let the blit below only ever shrink an axis, never
+			// enlarge one nearest-neighbour.
+			px = iconCoverPx(r, meta.vbW, meta.vbH)
 		}
-		ras := rasterizeIconSum(doc, sum, ink, iconFitPx(fit, meta.vbW, meta.vbH))
+		ras := rasterizeIconSum(doc, sum, ink, px)
 		if ras.pix == nil {
 			return
 		}
-		// The raster is the largest size of the SVG's own aspect that fits the
-		// box (SVG 2 §8.7, preserveAspectRatio "xMidYMid meet"), so the blit is
-		// 1:1 and centred, never stretched: DrawImage samples nearest-neighbour,
-		// and squeezing a 64-px raster into a 14-px box dropped most of each
-		// stroke -- the jagged icons a HiDPI-aware host still showed.
+		// Without "none" the raster is the largest size of the SVG's own aspect
+		// that fits the box (SVG 2 §8.7, "xMidYMid meet"), so the blit is 1:1 and
+		// centred: DrawImage samples nearest-neighbour, and squeezing a 64-px
+		// raster into a 14-px box dropped most of each stroke -- the jagged icons
+		// a HiDPI-aware host still showed. Only a document with no viewBox, or
+		// "none", is resized by the blit, and then only downwards.
 		dst := Rect{X: r.X + (r.W-ras.w)/2, Y: r.Y + (r.H-ras.h)/2, W: ras.w, H: ras.h}
 		switch {
 		case meta.stretch:
@@ -122,22 +132,48 @@ var iconMetaCache = struct {
 
 const iconMetaMax = 4096
 
+// svgScanMax bounds how far into a document the root start tag is looked for
+// (comments and the doctype before it are skipped within this prefix).
+const svgScanMax = 64 << 10
+
+// cachedIconMeta returns the metadata of doc (digest sum). The lock covers the
+// lookup and the insert only; the scan, which is bounded by svgScanMax anyway,
+// runs outside it, so a large document never blocks another draw.
 func cachedIconMeta(doc string, sum [sha256.Size]byte) iconMeta {
 	iconMetaCache.Lock()
-	defer iconMetaCache.Unlock()
-	if m, ok := iconMetaCache.m[sum]; ok {
+	m, ok := iconMetaCache.m[sum]
+	iconMetaCache.Unlock()
+	if ok {
 		return m
 	}
+	root := svgRootAttrs(doc)
+	m.vbW, m.vbH = viewBoxFields(root["viewBox"])
+	m.stretch = m.vbW > 0 && preserveAspectIsNone(root["preserveAspectRatio"])
+	iconMetaCache.Lock()
 	if len(iconMetaCache.m) >= iconMetaMax {
 		clear(iconMetaCache.m)
 	}
-	root := svgRootAttrs(doc)
-	m := iconMeta{}
-	m.vbW, m.vbH = viewBoxFields(root["viewBox"])
-	par := strings.Fields(root["preserveAspectRatio"])
-	m.stretch = m.vbW > 0 && len(par) > 0 && par[0] == "none"
 	iconMetaCache.m[sum] = m
+	iconMetaCache.Unlock()
 	return m
+}
+
+// preserveAspectIsNone reports whether a preserveAspectRatio value's align is
+// "none" (SVG 2 §8.7: "<align> <meetOrSlice>?", meetOrSlice ignored for none).
+// SVG 2's grammar has no "defer" (an SVG 1.1 keyword), so "defer none" is not
+// valid there and keeps the default xMidYMid meet.
+func preserveAspectIsNone(v string) bool {
+	par := strings.Fields(v)
+	return len(par) > 0 && par[0] == "none"
+}
+
+// iconCoverPx is the longer-side raster size of an icon with viewBox vbW x vbH
+// scaled uniformly so BOTH axes cover box r (the larger of the two scales),
+// bounded by maxIconPx. It is what "none" rasterises at: the blit then only
+// shrinks an axis.
+func iconCoverPx(r Rect, vbW, vbH float64) int {
+	s := max(float64(r.W)/vbW, float64(r.H)/vbH)
+	return min(max(int(math.Ceil(s*max(vbW, vbH))), 1), maxIconPx)
 }
 
 // maxIconPx bounds the raster an icon box may ask for (a 512-px icon is
@@ -328,7 +364,9 @@ func svgViewBoxSize(doc string) (w, h float64) {
 func svgRootAttrs(doc string) map[string]string {
 	// Every Cut below leaves s empty when its separator is missing, which ends
 	// the walk: an unterminated comment, prolog or text has no root after it.
-	s := doc
+	// Only the first svgScanMax bytes are read: a root start tag further in has
+	// no viewBox for our purposes, and the scan cost is bounded.
+	s := doc[:min(len(doc), svgScanMax)]
 	for {
 		_, s, _ = strings.Cut(s, "<")
 		switch {
@@ -346,10 +384,16 @@ func svgRootAttrs(doc string) map[string]string {
 // been consumed, when that tag is <svg ...>; nil otherwise or when the tag
 // never closes.
 func svgStartTagAttrs(s string) map[string]string {
-	s, ok := strings.CutPrefix(s, "svg")
-	if !ok || s == "" || !strings.ContainsRune(" \t\r\n/>", rune(s[0])) {
+	// The element's local name must be "svg", under any prefix (<svg:svg>), as
+	// the rasteriser reads it (encoding/xml's Name.Local).
+	n := strings.IndexAny(s, " \t\r\n/>")
+	if n < 0 {
+		return nil
+	}
+	if _, local, _ := cutLast(s[:n], ':'); local != "svg" {
 		return nil // not <svg>: "<g", or "<svgx" whose name continues
 	}
+	s = s[n:]
 	attrs := map[string]string{}
 	for {
 		s = strings.TrimLeft(s, " \t\r\n/")
@@ -379,9 +423,20 @@ func svgStartTagAttrs(s string) map[string]string {
 		if end < 0 {
 			return nil
 		}
-		attrs[name] = s[1 : 1+end]
+		_, local, _ := cutLast(name, ':') // attributes by local name, as the rasteriser
+		attrs[local] = html.UnescapeString(s[1 : 1+end])
 		s = s[1+end+1:]
 	}
+}
+
+// cutLast is strings.Cut at the LAST sep; with none, found is false and after
+// is s.
+func cutLast(s string, sep byte) (before, after string, found bool) {
+	i := strings.LastIndexByte(s, sep)
+	if i < 0 {
+		return "", s, false
+	}
+	return s[:i], s[i+1:], true
 }
 
 // viewBoxFields reads "minX minY w h" (spaces and/or commas) and returns the
@@ -393,7 +448,8 @@ func viewBoxFields(v string) (w, h float64) {
 	}
 	w, err1 := strconv.ParseFloat(fields[2], 64)
 	h, err2 := strconv.ParseFloat(fields[3], 64)
-	if err1 != nil || err2 != nil || w <= 0 || h <= 0 {
+	// ParseFloat accepts "NaN" and "Inf": neither is a size.
+	if err1 != nil || err2 != nil || !(w > 0 && h > 0) || math.IsInf(w, 0) || math.IsInf(h, 0) {
 		return 0, 0
 	}
 	return w, h
