@@ -33,7 +33,9 @@ func drawBuiltinIcon(p painter.Painter, r Rect, name string, ink RGBA) {
 }
 
 // SVGIcon returns an icon drawer that renders the SVG document doc into the box
-// it is handed — for a [TreeTableNode.Icon], or anywhere a
+// it is handed, fitted and centred with its own aspect kept (a square glyph in
+// a 40x18 box is 18x18, never stretched to 40x18; sizes are device pixels, so a
+// HiDPI host hands the logical box times its ratio) — for a [TreeTableNode.Icon], or anywhere a
 // func(painter.Painter, Rect, RGBA) drawer is wanted. The SVG is rasterised
 // ONCE per (document, ink, box size) at the box's own size — anti-aliased by
 // the rasteriser at the pixels it will be shown at, so a HiDPI host (a larger
@@ -52,6 +54,7 @@ func drawBuiltinIcon(p painter.Painter, r Rect, name string, ink RGBA) {
 // painter.ImagePainter — both do).
 func SVGIcon(doc string) func(p painter.Painter, r Rect, ink RGBA) {
 	sum := sha256.Sum256([]byte(doc))
+	vbW, vbH := svgViewBoxSize(doc)
 	return func(p painter.Painter, r Rect, ink RGBA) {
 		if r.W <= 0 || r.H <= 0 {
 			return
@@ -60,17 +63,26 @@ func SVGIcon(doc string) func(p painter.Painter, r Rect, ink RGBA) {
 		if !ok {
 			return
 		}
-		ras := rasterizeIconSum(doc, sum, ink, iconTargetPx(r))
+		ras := rasterizeIconSum(doc, sum, ink, iconFitPx(r, vbW, vbH))
 		if ras.pix == nil {
 			return
 		}
-		// The raster is the box's own size (when the SVG has a viewBox), so the
-		// blit is 1:1: DrawImage samples nearest-neighbour, and squeezing a
-		// 64-px raster into a 14-px box dropped most of each stroke -- the
-		// jagged icons a HiDPI-aware host still showed.
+		// The raster is the largest size of the SVG's own aspect that fits the
+		// box (SVG 2 §8.6, preserveAspectRatio "xMidYMid meet"), so the blit is
+		// 1:1 and centred, never stretched: DrawImage samples nearest-neighbour,
+		// and squeezing a 64-px raster into a 14-px box dropped most of each
+		// stroke -- the jagged icons a HiDPI-aware host still showed.
 		dst := Rect{X: r.X + (r.W-ras.w)/2, Y: r.Y + (r.H-ras.h)/2, W: ras.w, H: ras.h}
 		if ras.w > r.W || ras.h > r.H {
-			dst = r // no viewBox: the rasteriser's default size, scaled to fit
+			// no viewBox: the rasteriser's default size; scale it to fit, keeping
+			// its aspect, rather than stretching it over the box.
+			w, h := r.W, r.H
+			if ras.w*r.H > ras.h*r.W { // wider than the box: width-bound
+				h = max(ras.h*r.W/ras.w, 1)
+			} else {
+				w = max(ras.w*r.H/ras.h, 1)
+			}
+			dst = Rect{X: r.X + (r.W-w)/2, Y: r.Y + (r.H-h)/2, W: w, H: h}
 		}
 		ip.DrawImage(dst, ras.pix, ras.w, ras.h)
 	}
@@ -80,8 +92,19 @@ func SVGIcon(doc string) func(p painter.Painter, r Rect, ink RGBA) {
 // already a page-sized glyph).
 const maxIconPx = 512
 
-// iconTargetPx is the raster size for box r: its longer side, bounded.
-func iconTargetPx(r Rect) int { return min(max(r.W, r.H), maxIconPx) }
+// iconFitPx is the longer-side raster size of an icon with viewBox vbW x vbH
+// fitted (aspect kept) into box r, bounded. A box that is not the viewBox's
+// shape is fitted on its limiting side, not filled on its longer one: a square
+// glyph in a 40x20 box is 20 px, not 40 px squeezed to 20. Without a readable
+// viewBox (vbW or vbH <= 0) the box's shorter side is used.
+func iconFitPx(r Rect, vbW, vbH float64) int {
+	side := float64(min(r.W, r.H))
+	if vbW > 0 && vbH > 0 {
+		s := min(float64(r.W)/vbW, float64(r.H)/vbH)
+		side = s * max(vbW, vbH)
+	}
+	return min(max(int(side+0.5), 1), maxIconPx)
+}
 
 // iconRaster is a cached rasterised icon: straight-alpha RGBA, w*h pixels.
 type iconRaster struct {
@@ -230,34 +253,41 @@ func iconScale(doc string, px float64) float64 {
 // doc and returns the larger, or 0 when there is no readable "viewBox=\"minX minY
 // w h\"". It is a light string scan, not an XML parse — enough to size the raster.
 func svgViewBoxLongestSide(doc string) float64 {
+	w, h := svgViewBoxSize(doc)
+	if w > h {
+		return w
+	}
+	return h
+}
+
+// svgViewBoxSize is the width and height of doc's first viewBox, or 0, 0 when
+// there is none or it is unreadable.
+func svgViewBoxSize(doc string) (w, h float64) {
 	i := strings.Index(doc, "viewBox")
 	if i < 0 {
-		return 0
+		return 0, 0
 	}
 	rest := doc[i+len("viewBox"):]
 	q := strings.IndexAny(rest, `"'`)
 	if q < 0 {
-		return 0
+		return 0, 0
 	}
 	quote := rest[q]
 	rest = rest[q+1:]
 	closeAt := strings.IndexByte(rest, quote)
 	if closeAt < 0 {
-		return 0
+		return 0, 0
 	}
 	fields := strings.Fields(strings.ReplaceAll(rest[:closeAt], ",", " "))
 	if len(fields) != 4 {
-		return 0
+		return 0, 0
 	}
 	w, err1 := strconv.ParseFloat(fields[2], 64)
 	h, err2 := strconv.ParseFloat(fields[3], 64)
 	if err1 != nil || err2 != nil || w <= 0 || h <= 0 {
-		return 0
+		return 0, 0
 	}
-	if w > h {
-		return w
-	}
-	return h
+	return w, h
 }
 
 // SVGGlyph is [SVGIcon] drawn in a square centred in its box whose side is
