@@ -86,8 +86,10 @@ func TestSVGGlyphDrawsInACentredFraction(t *testing.T) {
 		t.Errorf("1/2 inked x %d..%d y %d..%d, want x 7..18 y 6..17", x0, x1, y0, y1)
 	}
 	for _, f := range [][2]int{{0, 2}, {1, 0}, {-1, 2}, {1, -2}} {
-		if x0, y0, x1, y1 := inked(f[0], f[1]); x0 != 0 || y0 != 0 || x1 != 25 || y1 != 23 {
-			t.Errorf("%v inked x %d..%d y %d..%d, want the whole box (x 0..25 y 0..23)", f, x0, x1, y0, y1)
+		// the whole box, as SVGIcon fits it: the square glyph is the 24-px
+		// height centred in the 26-px width, not stretched over it.
+		if x0, y0, x1, y1 := inked(f[0], f[1]); x0 != 1 || y0 != 0 || x1 != 24 || y1 != 23 {
+			t.Errorf("%v inked x %d..%d y %d..%d, want the fitted box (x 1..24 y 0..23)", f, x0, x1, y0, y1)
 		}
 	}
 }
@@ -163,8 +165,8 @@ func TestIconRastersAtTheBoxSize(t *testing.T) {
 	if res.w != 16 || res.h != 16 {
 		t.Errorf("raster = %dx%d, want 16x16", res.w, res.h)
 	}
-	if iconTargetPx(Rect{W: 14, H: 20}) != 20 || iconTargetPx(Rect{W: 5000, H: 9}) != maxIconPx {
-		t.Error("iconTargetPx")
+	if iconFitPx(Rect{W: 14, H: 20}, 24, 24) != 14 || iconFitPx(Rect{W: 5000, H: 5000}, 24, 24) != maxIconPx || iconFitPx(Rect{W: 40, H: 9}, 0, 0) != 9 {
+		t.Error("iconFitPx")
 	}
 	// An Iconoir stroke glyph in a 14-px box keeps grey (anti-aliased) edge
 	// pixels: more than two distinct alpha values.

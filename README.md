@@ -205,7 +205,13 @@ empty of work and avoids importing packages whose `init` drags code in:
   `SVGIcon`. A wasm program holding a `RichEditorToolbar` went from 1.52 MB to
   1.32 MB gzipped (5.87 → 4.75 MB raw). An icon-only bar button draws its
   glyph at a fraction of the button with `SVGGlyph(svg, num, den)`; a small
-  Tabler set is in `github.com/go-widgets/tabler-icons`.
+  Tabler set is in `github.com/go-widgets/tabler-icons`. An icon is drawn
+  **fitted and centred in the box it is handed, aspect kept** (SVG 2 §8.6,
+  `meet`): a square glyph in a 40x18 slot is 18x18, never stretched. The box is
+  in device pixels like every rect; a HiDPI host hands its logical size times
+  the pixel ratio (`18 * ratio`), so the glyph is the same logical size at any
+  ratio. The glyph fills the box it is given: to draw an 18-px icon in a
+  32-px row, pass an 18-px box, not the row.
 
 Measured with `go build -ldflags=-dumpdep` on a `GOOS=js GOARCH=wasm` program
 that draws one `Label` (`-ldflags="-s -w"`, gzip -9):
