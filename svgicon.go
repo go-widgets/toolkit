@@ -326,37 +326,27 @@ func svgViewBoxSize(doc string) (w, h float64) {
 // attributes (quoted values only). Comments, the XML declaration and the
 // doctype before the root are skipped; anything malformed yields nil.
 func svgRootAttrs(doc string) map[string]string {
-	i := 0
+	// Every Cut below leaves s empty when its separator is missing, which ends
+	// the walk: an unterminated comment, prolog or text has no root after it.
+	s := doc
 	for {
-		j := strings.IndexByte(doc[i:], '<')
-		if j < 0 {
-			return nil
-		}
-		i += j
-		rest := doc[i:]
+		_, s, _ = strings.Cut(s, "<")
 		switch {
-		case strings.HasPrefix(rest, "<!--"):
-			end := strings.Index(rest[4:], "-->")
-			if end < 0 {
-				return nil
-			}
-			i += 4 + end + 3
-		case strings.HasPrefix(rest, "<?"), strings.HasPrefix(rest, "<!"):
-			end := strings.IndexByte(rest, '>')
-			if end < 0 {
-				return nil
-			}
-			i += end + 1
+		case strings.HasPrefix(s, "!--"):
+			_, s, _ = strings.Cut(s[3:], "-->")
+		case strings.HasPrefix(s, "?"), strings.HasPrefix(s, "!"):
+			_, s, _ = strings.Cut(s, ">")
 		default:
-			return svgStartTagAttrs(rest)
+			return svgStartTagAttrs(s)
 		}
 	}
 }
 
-// svgStartTagAttrs parses the attributes of the start tag at the head of s when
-// that tag is <svg ...>; nil otherwise or when the tag never closes.
+// svgStartTagAttrs parses the attributes of the start tag whose "<" has just
+// been consumed, when that tag is <svg ...>; nil otherwise or when the tag
+// never closes.
 func svgStartTagAttrs(s string) map[string]string {
-	s, ok := strings.CutPrefix(s, "<svg")
+	s, ok := strings.CutPrefix(s, "svg")
 	if !ok || s == "" || !strings.ContainsRune(" \t\r\n/>", rune(s[0])) {
 		return nil // not <svg>: "<g", or "<svgx" whose name continues
 	}

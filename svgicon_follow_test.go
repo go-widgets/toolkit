@@ -55,6 +55,16 @@ func TestSVGIconViewBoxFromRootOnly(t *testing.T) {
 		{"unterminated tag", `<svg viewBox="0 0 5 5"`, 0, 0},
 		{"unterminated comment", `<!-- <svg viewBox="0 0 5 5">`, 0, 0},
 		{"unterminated prolog", `<?xml`, 0, 0},
+		{"unterminated prolog hides root", `<?xml <svg viewBox="0 0 5 5"`, 0, 0},
+		{"comment holding > then svg", `<!-- ><svg viewBox="0 0 5 5">`, 0, 0},
+		{"comment then root", `<!-- c --><svg viewBox="0 0 5 6">`, 5, 6},
+		{"empty", ``, 0, 0},
+		{"valueless then end", `<svg a`, 0, 0},
+		{"equals then end", `<svg a=`, 0, 0},
+		{"equals then end after space", `<svg a= `, 0, 0},
+		{"lone slash", `<svg /`, 0, 0},
+		{"bare svg", `<svg`, 0, 0},
+		{"tab before attr", "<svg\tviewBox=\"0 0 7 8\">", 7, 8},
 		{"viewBoxx is not viewBox", `<svg data-viewBox="0 0 5 5" viewBoxx="0 0 6 6"/>`, 0, 0},
 		{"unquoted value", `<svg viewBox=0 viewBox2="1"/>`, 0, 0},
 		{"valueless attr", `<svg hidden viewBox = "0 0 3 4"/>`, 3, 4},
@@ -62,7 +72,7 @@ func TestSVGIconViewBoxFromRootOnly(t *testing.T) {
 		{"unterminated name", `<svg hidden`, 0, 0},
 		{"unterminated value", `<svg viewBox="0 0 3 4/>`, 0, 0},
 	} {
-		w, h := svgViewBoxSize(tc.doc)
+		w, h := viewBoxOrPanic(t, tc.name, tc.doc)
 		if w != tc.w || h != tc.h {
 			t.Errorf("%s: svgViewBoxSize = %g x %g, want %g x %g", tc.name, w, h, tc.w, tc.h)
 		}
@@ -72,6 +82,19 @@ func TestSVGIconViewBoxFromRootOnly(t *testing.T) {
 	if s := iconScale(doc, 16); s != 0 {
 		t.Errorf("iconScale used a nested viewBox: %g", s)
 	}
+}
+
+// viewBoxOrPanic is svgViewBoxSize with a panic reported as a failed
+// assertion naming the document, so a scan that crashes on a malformed
+// document is a stated failure, not luck.
+func viewBoxOrPanic(t *testing.T, name, doc string) (w, h float64) {
+	t.Helper()
+	defer func() {
+		if r := recover(); r != nil {
+			t.Errorf("%s: svgViewBoxSize(%q) panicked: %v", name, doc, r)
+		}
+	}()
+	return svgViewBoxSize(doc)
 }
 
 // TestSVGIconWithoutViewBoxIsCentred: the glyph of a document with no viewBox
