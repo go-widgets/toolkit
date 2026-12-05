@@ -68,8 +68,10 @@ func TestSVGIconKeepsAspectAndLogicalSize(t *testing.T) {
 // is fitted, not stretched over the box.
 func TestSVGIconWithoutViewBoxIsNotStretched(t *testing.T) {
 	const doc = `<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16"><rect width="16" height="16" fill="#f00"/></svg>`
-	_, _, w, h := iconInkBox(SVGIcon(doc), 48, 20, Rect{W: 48, H: 8})
-	if w == 0 || w != h {
-		t.Errorf("no-viewBox glyph in a 48x8 box is %dx%d, want square", w, h)
+	for _, box := range []Rect{{W: 48, H: 8}, {W: 8, H: 48}} { // wide, then tall
+		_, _, w, h := iconInkBox(SVGIcon(doc), 48, 48, box)
+		if w == 0 || w != h {
+			t.Errorf("no-viewBox glyph in a %dx%d box is %dx%d, want square", box.W, box.H, w, h)
+		}
 	}
 }
