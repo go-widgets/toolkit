@@ -56,7 +56,7 @@ func TestNotebookNeverPaintsOutsideBounds(t *testing.T) {
 	}
 }
 
-// TestNotebookTabsFitWidth checks tabW shrinks tabs so they never exceed the
+// TestNotebookTabsFitWidth checks tabWidths shrinks tabs so they never exceed the
 // notebook width, and that with few tabs they keep the nominal width.
 func TestNotebookTabsFitWidth(t *testing.T) {
 	nb := NewNotebook()
@@ -77,8 +77,8 @@ func TestNotebookTabsFitWidth(t *testing.T) {
 	if nb2.tabRect(0).W != NotebookTabWidth {
 		t.Fatalf("wide box tab width = %d, want nominal %d", nb2.tabRect(0).W, NotebookTabWidth)
 	}
-	// An empty notebook's tabW returns the nominal width (guards div-by-zero).
-	if NewNotebook().tabW() != NotebookTabWidth {
-		t.Fatal("empty notebook tabW must return the nominal width")
+	// An empty notebook has no tab widths (and divides by nothing).
+	if w := NewNotebook().tabWidths(); len(w) != 0 {
+		t.Fatalf("empty notebook tabWidths = %v, want none", w)
 	}
 }

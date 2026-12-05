@@ -78,6 +78,9 @@ func (n *Notebook) Active() *mvvm.Observable[int] {
 const (
 	NotebookTabStripH = 24
 	NotebookTabWidth  = 80
+	// NotebookTabPad is the padding on each side of a horizontal tab's label
+	// (scaled), the least a tab leaves around its text.
+	NotebookTabPad = 8
 )
 
 // stripH is the effective tab-strip thickness -- the height of a Top/Bottom
@@ -106,21 +109,54 @@ func (n *Notebook) stripRect() Rect {
 	}
 }
 
-// tabW is the per-tab width for the horizontal (Top/Bottom) strips: the
-// nominal scaled(NotebookTabWidth), shrunk so that ALL tabs fit within the notebook's
-// width when there are too many to fit at the nominal width. Without this the
-// strip laid tabs at a fixed 80px each and overflowed the widget's box once
-// nTabs*80 exceeded Bounds().W (e.g. 4 tabs in a ~296px notebook).
-func (n *Notebook) tabW() int {
+// tabSpan is the i-th horizontal tab's offset along the strip and its width
+// (see tabWidths); i must index n.Tabs.
+func (n *Notebook) tabSpan(i int) (x, w int) {
+	ws := n.tabWidths()
+	for _, v := range ws[:i] {
+		x += v
+	}
+	return x, ws[i]
+}
+
+// tabWidths is each horizontal tab's width. A tab is at least the nominal
+// scaled(NotebookTabWidth) and at least as wide as its label plus a scaled
+// padding on each side, measured in the widget's font at the CURRENT metric
+// scale (the old equal-slot layout ignored the label, so at 2x
+// "Environment" was clipped in a 150 px slot while "Shell" sat in empty space).
+// When those do not all fit the notebook's width the tabs shrink: first toward
+// their labels' widths (keeping every label whole), and only when even the
+// labels do not fit, in proportion to them.
+func (n *Notebook) tabWidths() []int {
 	nt := len(n.Tabs)
-	if nt == 0 {
-		return scaled(NotebookTabWidth)
+	nom := scaled(NotebookTabWidth)
+	pad := scaled(NotebookTabPad)
+	need := make([]int, nt)
+	want := make([]int, nt)
+	sumNeed, sumWant := 0, 0
+	for i, tab := range n.Tabs {
+		need[i] = n.textWidth(tab.Label) + 2*pad
+		want[i] = max(need[i], nom)
+		sumNeed += need[i]
+		sumWant += want[i]
 	}
-	tw := scaled(NotebookTabWidth)
-	if fit := n.Bounds().W / nt; fit < tw {
-		tw = fit
+	avail := n.Bounds().W
+	out := want
+	switch {
+	case sumWant <= avail:
+	case sumNeed <= avail:
+		// slack between "all labels whole" and "all nominal", shared by how much
+		// each tab wants beyond its label.
+		extra := avail - sumNeed
+		for i := range out {
+			out[i] = need[i] + extra*(want[i]-need[i])/(sumWant-sumNeed)
+		}
+	default:
+		for i := range out {
+			out[i] = need[i] * avail / sumNeed
+		}
 	}
-	return tw
+	return out
 }
 
 // tabRect is the i-th tab's rect (in surface coordinates).
@@ -128,8 +164,8 @@ func (n *Notebook) tabRect(i int) Rect {
 	r := n.Bounds()
 	switch n.TabSide {
 	case TabBottom:
-		tw := n.tabW()
-		return Rect{X: r.X + i*tw, Y: r.Y + r.H - n.stripH(), W: tw, H: n.stripH()}
+		x, tw := n.tabSpan(i)
+		return Rect{X: r.X + x, Y: r.Y + r.H - n.stripH(), W: tw, H: n.stripH()}
 	case TabLeft:
 		ty := r.Y + (i-n.clampedTabScroll())*n.stripH()
 		return Rect{X: r.X, Y: ty, W: scaled(NotebookTabWidth), H: n.stripH()}
@@ -137,8 +173,8 @@ func (n *Notebook) tabRect(i int) Rect {
 		ty := r.Y + (i-n.clampedTabScroll())*n.stripH()
 		return Rect{X: r.X + r.W - scaled(NotebookTabWidth), Y: ty, W: scaled(NotebookTabWidth), H: n.stripH()}
 	default: // TabTop
-		tw := n.tabW()
-		return Rect{X: r.X + i*tw, Y: r.Y, W: tw, H: n.stripH()}
+		x, tw := n.tabSpan(i)
+		return Rect{X: r.X + x, Y: r.Y, W: tw, H: n.stripH()}
 	}
 }
 
@@ -276,7 +312,7 @@ func (n *Notebook) AddTab(label string, page Widget) {
 
 // Draw paints the strip (on the chosen side) + the active page. The whole
 // render is clipped to Bounds() so nothing ever escapes the widget's box (a
-// defence-in-depth over tabW's fit-to-width), and the active page is clipped to
+// defence-in-depth over tabWidths' fit-to-width), and the active page is clipped to
 // its body rect so an oversized page cannot paint over the tab strip.
 func (n *Notebook) Draw(p painter.Painter, theme *Theme) {
 	withClip(p, n.Bounds(), func() {
