@@ -161,6 +161,20 @@ func TestNotebookTabPaddingShrinksBeforeLabels(t *testing.T) {
 	}
 }
 
+// TestNotebookVerticalStripSkipsHorizontalLayout: a Left/Right strip has equal
+// tabs, so drawing and hit-testing one never lays out horizontal widths (the
+// notebook's width buffer stays unallocated), while Top and Bottom do.
+func TestNotebookVerticalStripSkipsHorizontalLayout(t *testing.T) {
+	for side, wantBuf := range map[TabSide]bool{TabLeft: false, TabRight: false, TabTop: true, TabBottom: true} {
+		nb := tabFitNotebook(side, 400)
+		nb.Draw(newP(makeSurface(500, 300), 500), DefaultLight())
+		nb.tabAt(20, 20)
+		if got := nb.tabBuf != nil; got != wantBuf {
+			t.Errorf("side %v: width buffer allocated = %v, want %v", side, got, wantBuf)
+		}
+	}
+}
+
 // TestNotebookTabWidthsAllocFree: Draw lays the strip out once and reuses the
 // buffer, so it allocates what it did before the labels were measured (4 with
 // seven tabs, v0.420.0), not once per tab.
