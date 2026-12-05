@@ -171,6 +171,22 @@ func TestSVGScanIsBounded(t *testing.T) {
 	}
 }
 
+// TestCutLast: splits at the LAST separator; with none, after is the whole
+// string (the value a caller then uses as the local name).
+func TestCutLast(t *testing.T) {
+	for _, tc := range []struct {
+		s, before, after string
+		found            bool
+	}{
+		{"svg", "", "svg", false}, {"a:svg", "a", "svg", true}, {"a:b:svg", "a:b", "svg", true}, {":", "", "", true}, {"", "", "", false},
+	} {
+		b, a, f := cutLast(tc.s, ':')
+		if b != tc.before || a != tc.after || f != tc.found {
+			t.Errorf("cutLast(%q) = %q, %q, %v; want %q, %q, %v", tc.s, b, a, f, tc.before, tc.after, tc.found)
+		}
+	}
+}
+
 // TestPreserveAspectNone: only an align of none stretches; SVG 2 §8.7 has no
 // "defer", so "defer none" is not none.
 func TestPreserveAspectNone(t *testing.T) {
