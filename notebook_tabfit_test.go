@@ -176,16 +176,18 @@ func TestNotebookVerticalStripSkipsHorizontalLayout(t *testing.T) {
 }
 
 // TestNotebookTabWidthsAllocFree: Draw lays the strip out once and reuses the
-// buffer, so it allocates what it did before the labels were measured (4 with
-// seven tabs, v0.420.0), not once per tab.
+// buffer, and so does tabAt: once warm, both allocate nothing with seven tabs
+// (measured on v0.420.0 and v0.421.0), not once per tab.
 func TestNotebookTabWidthsAllocFree(t *testing.T) {
 	nb := tabFitNotebook(TabTop, 4000)
 	th := DefaultLight()
 	p := newP(makeSurface(4100, 300), 4100)
 	nb.Draw(p, th)
-	got := testing.AllocsPerRun(50, func() { nb.Draw(p, th) })
-	t.Logf("Draw with 7 tabs: %v allocations", got)
-	if got > 4 {
-		t.Errorf("Draw with 7 tabs allocates %v times, want at most 4", got)
+	nb.tabAt(20, 20)
+	if got := testing.AllocsPerRun(50, func() { nb.Draw(p, th) }); got != 0 {
+		t.Errorf("Draw with 7 tabs allocates %v times, want 0", got)
+	}
+	if got := testing.AllocsPerRun(50, func() { nb.tabAt(20, 20) }); got != 0 {
+		t.Errorf("tabAt with 7 tabs allocates %v times, want 0", got)
 	}
 }
