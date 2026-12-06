@@ -5,7 +5,7 @@ go 1.27.4
 require (
 	github.com/go-crdt/collab v0.84.0
 	github.com/go-crdt/crdt v0.59.0
-	github.com/go-gfx/gfx v0.44.0
+	github.com/go-gfx/gfx v0.45.0
 	github.com/go-icons/iconoir v0.3.0
 	github.com/go-images/images v0.3.0
 	github.com/go-opentype/fonts v0.14.0

@@ -183,17 +183,16 @@ func preserveAspectIsNone(v string) bool {
 
 // iconStretchPx is the raster size, width and height, that "none" rasterises
 // at: the box itself, one scale per axis, so the blit is 1:1. The raster is held
-// to maxCoverSide on a side and maxIconPx*maxIconPx pixels (a box past that is
-// shrunk in proportion and the blit enlarges it), whatever the viewBox, so a
-// denormal or elongated viewBox cannot ask for more: the scale is the size over
-// the viewBox, never the other way round.
+// to maxCoverSide on a side and maxIconPx*maxIconPx pixels, whatever the
+// viewBox, so a denormal or elongated viewBox cannot ask for more: the scale is
+// the size over the viewBox, never the other way round. A box past either bound
+// is shrunk by ONE factor on both axes (the smaller of the two that each bound
+// needs), so the raster keeps the box's aspect and the blit enlarges it evenly
+// (10000x100 is 4096x40, not a 4096x80 that the side clamp alone would leave).
 func iconStretchPx(r Rect) (int, int) {
-	w, h := clampPx(float64(r.W), maxCoverSide), clampPx(float64(r.H), maxCoverSide)
-	if a := float64(w) * float64(h); a > maxIconPx*maxIconPx {
-		k := math.Sqrt(maxIconPx * maxIconPx / a)
-		w, h = clampPx(float64(w)*k, maxCoverSide), clampPx(float64(h)*k, maxCoverSide)
-	}
-	return w, h
+	w, h := float64(max(r.W, 1)), float64(max(r.H, 1))
+	k := min(1, maxCoverSide/max(w, h), math.Sqrt(maxIconPx*maxIconPx/(w*h)))
+	return clampPx(w*k, maxCoverSide), clampPx(h*k, maxCoverSide)
 }
 
 // clampPx converts a size to int in [1, hi]: NaN and anything below 1 are 1,
@@ -488,17 +487,19 @@ func svgStartTagAttrs(s string) map[string]string {
 		// Attributes are keyed by local name, as the rasteriser reads them. When
 		// one is given both prefixed and unprefixed (x:viewBox and viewBox) the
 		// unprefixed, SVG-namespace one wins, whatever the order; among prefixed
-		// ones the last wins.
+		// ones the FIRST wins, as in gfx's svg package (attr and attrMap).
 		_, local, prefixed := cutLast(name, ':')
 		val := html.UnescapeString(s[1 : 1+end])
 		s = s[1+end+1:]
-		if !prefixed {
+		_, seen := attrs[local]
+		switch {
+		case !prefixed:
 			attrs[local] = val
 			if plain == nil {
 				plain = map[string]bool{}
 			}
 			plain[local] = true
-		} else if !plain[local] {
+		case !seen:
 			attrs[local] = val
 		}
 	}
