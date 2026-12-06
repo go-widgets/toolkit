@@ -7,6 +7,7 @@ package toolkit
 import (
 	"crypto/sha256"
 	"fmt"
+	"math"
 	"strings"
 	"testing"
 
@@ -153,21 +154,153 @@ func TestSVGIconNamespacedRoot(t *testing.T) {
 	}
 }
 
-// TestSVGScanIsBounded: the root start tag is looked for in the first
-// svgScanMax bytes only, so a huge document costs a bounded scan (and holds no
-// lock while it is scanned).
+// TestSVGScanIsBounded: the work of finding the root start tag is bounded, so a
+// huge document costs a bounded scan (and holds no lock while it is scanned).
+// Comments, the prolog and the doctype are skipped without counting toward
+// svgScanMax (a long licence comment must not hide the viewBox) but are capped
+// by svgSkipMax; text and the start tag itself count toward svgScanMax.
 func TestSVGScanIsBounded(t *testing.T) {
-	pad := func(n int) string { return "<!--" + strings.Repeat("x", n) + "-->" }
+	comment := func(n int) string { return "<!--" + strings.Repeat("x", n) + "-->" }
 	const root = `<svg viewBox="0 0 3 4"/>`
-	if w, h := svgViewBoxSize(pad(svgScanMax/2) + root); w != 3 || h != 4 {
-		t.Errorf("root within the prefix: %g x %g, want 3 x 4", w, h)
+	for _, tc := range []struct {
+		name, doc string
+		found     bool
+	}{
+		{"comment under the scan bound", comment(svgScanMax/2) + root, true},
+		{"comment past the scan bound", comment(svgScanMax*2) + root, true},
+		{"comment just under the skip bound", comment(svgSkipMax-100) + root, true},
+		{"comment past the skip bound", comment(svgSkipMax) + root, false},
+		{"5 MB comment", comment(5<<20) + root, false},
+		{"doctype past the scan bound", "<!DOCTYPE svg [" + strings.Repeat("x", 2*svgScanMax) + "]>" + root, true},
+		{"prolog past the scan bound", "<?xml " + strings.Repeat("x", 2*svgScanMax) + "?>" + root, true},
+		{"comment bomb", strings.Repeat("<!---->", svgSkipMax/7+1) + root, false},
+		{"text past the scan bound", strings.Repeat(" ", svgScanMax) + root, false},
+		{"text under the scan bound", strings.Repeat(" ", svgScanMax/2) + root, true},
+		{"start tag past the scan bound", `<svg a="` + strings.Repeat("x", svgScanMax) + `" viewBox="0 0 3 4"/>`, false},
+	} {
+		w, h := svgViewBoxSize(tc.doc)
+		if got := w == 3 && h == 4; got != tc.found {
+			t.Errorf("%s: viewBox %g x %g, found = %v, want %v", tc.name, w, h, got, tc.found)
+		}
 	}
-	if w, h := svgViewBoxSize(pad(svgScanMax) + root); w != 0 || h != 0 {
-		t.Errorf("root past the prefix: %g x %g, want none", w, h)
-	}
-	big := pad(5<<20) + root
+	big := comment(5<<20) + root
 	if m := cachedIconMeta(big, sha256.Sum256([]byte(big))); m.vbW != 0 {
 		t.Errorf("5 MB document: meta %+v, want no viewBox", m)
+	}
+}
+
+// FuzzSVGRootScan: the root scan and the sizes derived from it never panic and
+// stay inside their bounds, whatever the bytes (a document may come from a
+// server): a readable viewBox is positive and finite, and the "none" raster
+// size is in [1, maxCoverSide] for any box.
+func FuzzSVGRootScan(f *testing.F) {
+	for _, s := range []string{
+		``, `<svg/>`, `<svg viewBox="0 0 24 12"/>`, `<svg:svg xmlns:svg="u" svg:viewBox="0 0 1 1" viewBox="0 0 2 3">`,
+		`<?xml version="1.0"?><!DOCTYPE svg><!-- c --><svg viewBox='0,0,5,6' preserveAspectRatio="none"/>`,
+		`<svg viewBox="0 0 NaN Inf"/>`, `<svg viewBox="0 0 1e-320 1"/>`, `<!--`, `<?`, `<!`, `<svg a=`, `<svg a="`,
+	} {
+		f.Add(s, 40, 18)
+	}
+	f.Fuzz(func(t *testing.T, doc string, w, h int) {
+		root := svgRootAttrs(doc)
+		vw, vh := viewBoxFields(root["viewBox"])
+		if vw < 0 || vh < 0 || math.IsNaN(vw) || math.IsNaN(vh) || math.IsInf(vw, 0) || math.IsInf(vh, 0) || (vw == 0) != (vh == 0) {
+			t.Fatalf("viewBox %g x %g from %q is not a size", vw, vh, doc)
+		}
+		if vw > 0 {
+			r := Rect{W: max(w, 1), H: max(h, 1)}
+			if px := iconCoverPx(r, vw, vh); px < 1 || px > maxCoverSide {
+				t.Fatalf("cover size %d for box %v and viewBox %g x %g", px, r, vw, vh)
+			}
+			if px := iconFitPx(r, vw, vh); px < 1 || px > maxIconPx {
+				t.Fatalf("fit size %d for box %v and viewBox %g x %g", px, r, vw, vh)
+			}
+		}
+	})
+}
+
+// TestSVGAttributePrecedence: an attribute given both prefixed and unprefixed
+// is the unprefixed (SVG-namespace) one, whatever the order; a prefixed one
+// alone is still read.
+func TestSVGAttributePrecedence(t *testing.T) {
+	for _, tc := range []struct {
+		name, doc string
+		w, h      float64
+	}{
+		{"prefixed after", `<svg xmlns:x="u" viewBox="0 0 24 12" x:viewBox="0 0 1 1"/>`, 24, 12},
+		{"prefixed before", `<svg xmlns:x="u" x:viewBox="0 0 1 1" viewBox="0 0 24 12"/>`, 24, 12},
+		{"prefixed between", `<svg xmlns:x="u" x:viewBox="0 0 2 2" viewBox="0 0 24 12" y:viewBox="0 0 3 3"/>`, 24, 12},
+		{"prefixed only", `<svg xmlns:x="u" x:viewBox="0 0 5 6"/>`, 5, 6},
+		{"two prefixed, last wins", `<svg xmlns:x="u" x:viewBox="0 0 5 6" y:viewBox="0 0 7 8"/>`, 7, 8},
+	} {
+		if w, h := svgViewBoxSize(tc.doc); w != tc.w || h != tc.h {
+			t.Errorf("%s: viewBox %g x %g, want %g x %g", tc.name, w, h, tc.w, tc.h)
+		}
+	}
+}
+
+// TestIconCoverKeepsBothAxesWhileBounded: "none" in a 40x18 box with a 100x1
+// viewBox needs a 1800x18 raster, within the bound, so its short axis is not
+// enlarged by the blit (v0.421.1 capped the long side at 512 and got 512x5).
+func TestIconCoverKeepsBothAxesWhileBounded(t *testing.T) {
+	const doc = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 1" preserveAspectRatio="none"><rect width="100" height="1" fill="#f00"/></svg>`
+	r := Rect{W: 40, H: 18}
+	px := iconCoverPx(r, 100, 1)
+	ras := rasterizeIcon(doc, RGBA{A: 255}, px)
+	if ras.w < r.W || ras.h < r.H {
+		t.Errorf("cover raster %dx%d (px %d) does not cover the %dx%d box", ras.w, ras.h, px, r.W, r.H)
+	}
+	if ras.w*ras.h > maxIconPx*maxIconPx {
+		t.Errorf("cover raster %dx%d is past %d pixels", ras.w, ras.h, maxIconPx*maxIconPx)
+	}
+	// Too elongated for the bound: the raster stays inside it (the short axis
+	// is then enlarged by the blit, as documented).
+	px = iconCoverPx(r, 1000, 1)
+	if px > maxCoverSide || px*(px/1000) > maxIconPx*maxIconPx {
+		t.Errorf("elongated cover size %d breaks the bound", px)
+	}
+	if px := iconCoverPx(Rect{W: 40, H: 18}, 100000, 1); px < 1 || px > maxCoverSide {
+		t.Errorf("very elongated cover size %d outside [1, %d]", px, maxCoverSide)
+	}
+}
+
+// TestIconCoverPxClampsBeforeConversion: a float that is +Inf, NaN or huge
+// becomes an int by clamping, not by a conversion whose result depends on the
+// platform (int(+Inf) is the minimum int on amd64 and the maximum on arm64).
+func TestIconCoverPxClampsBeforeConversion(t *testing.T) {
+	r := Rect{W: 40, H: 18}
+	for _, tc := range []struct{ vbW, vbH float64 }{
+		{5e-324, 1}, {1, 5e-324}, {1e-320, 1e-320}, {1e308, 1e-308}, {1e-308, 1e308},
+	} {
+		if px := iconCoverPx(r, tc.vbW, tc.vbH); px < 1 || px > maxCoverSide {
+			t.Errorf("viewBox %g x %g: cover size %d outside [1, %d]", tc.vbW, tc.vbH, px, maxCoverSide)
+		}
+	}
+	if px := iconCoverPx(r, 5e-324, 1); px != maxCoverSide {
+		t.Errorf("denormal viewBox width: cover size %d, want %d", px, maxCoverSide)
+	}
+	nan, inf := math.NaN(), math.Inf(1)
+	for _, tc := range []struct {
+		v    float64
+		hi   int
+		want int
+	}{{nan, 9, 1}, {inf, 9, 9}, {-inf, 9, 1}, {0.5, 9, 1}, {1, 9, 1}, {4.9, 9, 4}, {9, 9, 9}, {1e300, 9, 9}} {
+		if got := clampPx(tc.v, tc.hi); got != tc.want {
+			t.Errorf("clampPx(%g, %d) = %d, want %d", tc.v, tc.hi, got, tc.want)
+		}
+	}
+}
+
+// TestSVGIconStretchDrawAllocs: drawing a "none" icon keeps the two allocations
+// of a draw (the drawer and its closure), however the cover raster is sized.
+func TestSVGIconStretchDrawAllocs(t *testing.T) {
+	const doc = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 1" preserveAspectRatio="none"><rect width="100" height="1" fill="#f00"/></svg>`
+	buf := make([]byte, 40*18*4)
+	p := painter.NewPixelPainter(buf, 40, 18)
+	r := Rect{W: 40, H: 18}
+	SVGIcon(doc)(p, r, RGBA{A: 255}) // warm the caches
+	if n := testing.AllocsPerRun(100, func() { SVGIcon(doc)(p, r, RGBA{A: 255}) }); n > 2 {
+		t.Errorf("%v allocs per draw, want <= 2", n)
 	}
 }
 
