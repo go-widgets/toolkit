@@ -209,8 +209,8 @@ func FuzzSVGRootScan(f *testing.F) {
 		}
 		if vw > 0 {
 			r := Rect{W: max(w, 1), H: max(h, 1)}
-			if px := iconCoverPx(r, vw, vh); px < 1 || px > maxCoverSide {
-				t.Fatalf("cover size %d for box %v and viewBox %g x %g", px, r, vw, vh)
+			if pw, ph := iconStretchPx(r); pw < 1 || ph < 1 || pw > maxCoverSide || ph > maxCoverSide || int64(pw)*int64(ph) > maxIconPx*maxIconPx {
+				t.Fatalf("stretch size %dx%d for box %v and viewBox %g x %g", pw, ph, r, vw, vh)
 			}
 			if px := iconFitPx(r, vw, vh); px < 1 || px > maxIconPx {
 				t.Fatalf("fit size %d for box %v and viewBox %g x %g", px, r, vw, vh)
@@ -239,46 +239,90 @@ func TestSVGAttributePrecedence(t *testing.T) {
 	}
 }
 
-// TestIconCoverKeepsBothAxesWhileBounded: "none" in a 40x18 box with a 100x1
-// viewBox needs a 1800x18 raster, within the bound, so its short axis is not
-// enlarged by the blit (v0.421.1 capped the long side at 512 and got 512x5).
-func TestIconCoverKeepsBothAxesWhileBounded(t *testing.T) {
-	const doc = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 1" preserveAspectRatio="none"><rect width="100" height="1" fill="#f00"/></svg>`
-	r := Rect{W: 40, H: 18}
-	px := iconCoverPx(r, 100, 1)
-	ras := rasterizeIcon(doc, RGBA{A: 255}, px)
-	if ras.w < r.W || ras.h < r.H {
-		t.Errorf("cover raster %dx%d (px %d) does not cover the %dx%d box", ras.w, ras.h, px, r.W, r.H)
+// TestIconStretchKeepsEveryColumn: "none" rasterises straight to the box, one
+// scale per axis. A 30x10 viewBox in an 18x40 box used to be rasterised at the
+// 120x40 cover size and shrunk by the blit, which dropped 102 of its 120 columns;
+// now the raster is 18x40 and each of its 18 columns is a distinct stripe.
+func TestIconStretchKeepsEveryColumn(t *testing.T) {
+	var b strings.Builder
+	b.WriteString(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 30 10" preserveAspectRatio="none">`)
+	for i := 0; i < 30; i += 2 { // 15 one-user-unit-wide stripes on a 2-unit pitch
+		fmt.Fprintf(&b, `<rect x="%d" width="1" height="10" fill="#000"/>`, i)
 	}
-	if ras.w*ras.h > maxIconPx*maxIconPx {
-		t.Errorf("cover raster %dx%d is past %d pixels", ras.w, ras.h, maxIconPx*maxIconPx)
+	b.WriteString(`</svg>`)
+	doc := b.String()
+	r := Rect{W: 18, H: 40}
+	pw, ph := iconStretchPx(r)
+	if pw != 18 || ph != 40 {
+		t.Fatalf("stretch size %dx%d, want the box 18x40", pw, ph)
 	}
-	// Too elongated for the bound: the raster stays inside it (the short axis
-	// is then enlarged by the blit, as documented).
-	px = iconCoverPx(r, 1000, 1)
-	if px > maxCoverSide || px*(px/1000) > maxIconPx*maxIconPx {
-		t.Errorf("elongated cover size %d breaks the bound", px)
+	ras := rasterizeIconAxes(doc, sha256.Sum256([]byte(doc)), RGBA{A: 255}, pw, ph)
+	if ras.w != 18 || ras.h != 40 {
+		t.Fatalf("raster %dx%d, want 18x40", ras.w, ras.h)
 	}
-	if px := iconCoverPx(Rect{W: 40, H: 18}, 100000, 1); px < 1 || px > maxCoverSide {
-		t.Errorf("very elongated cover size %d outside [1, %d]", px, maxCoverSide)
+	// 18 px over 30 units: a stripe is 0.6 px on a 1.2 px pitch, so every
+	// column holds some ink or none, and ink alternates: no run of dropped
+	// columns the way a nearest-neighbour shrink of 120 columns made.
+	ink := 0
+	for x := 0; x < ras.w; x++ {
+		if ras.pix[(20*ras.w+x)*4+3] > 0 {
+			ink++
+		}
+	}
+	if ink < 12 {
+		t.Errorf("%d of 18 columns carry ink, want the stripes spread over the box (>= 12)", ink)
+	}
+	// The box is drawn 1:1: the blit is handed a raster of the box's own size.
+	p := &counting{Painter: painter.NewPixelPainter(make([]byte, 18*40*4), 18, 40)}
+	SVGIcon(doc)(p, r, RGBA{A: 255})
+	if p.images != 1 || p.imageW != 18 || p.imageH != 40 {
+		t.Errorf("blit of %d raster(s) %dx%d, want one 18x40", p.images, p.imageW, p.imageH)
 	}
 }
 
-// TestIconCoverPxClampsBeforeConversion: a float that is +Inf, NaN or huge
-// becomes an int by clamping, not by a conversion whose result depends on the
-// platform (int(+Inf) is the minimum int on amd64 and the maximum on arm64).
-func TestIconCoverPxClampsBeforeConversion(t *testing.T) {
-	r := Rect{W: 40, H: 18}
-	for _, tc := range []struct{ vbW, vbH float64 }{
-		{5e-324, 1}, {1, 5e-324}, {1e-320, 1e-320}, {1e308, 1e-308}, {1e-308, 1e308},
+// TestIconStretchPxBounds: the "none" raster is the box, held to maxCoverSide on
+// a side and maxIconPx squared pixels, shrunk in proportion past that.
+func TestIconStretchPxBounds(t *testing.T) {
+	for _, tc := range []struct {
+		r    Rect
+		w, h int
+	}{
+		{Rect{W: 40, H: 18}, 40, 18}, {Rect{W: 18, H: 40}, 18, 40}, {Rect{W: 512, H: 512}, 512, 512},
+		{Rect{W: 1024, H: 1024}, 512, 512}, {Rect{W: 4096, H: 64}, 4096, 64}, {Rect{W: 1 << 30, H: 1}, 4096, 1},
+		{Rect{W: 5000, H: 5000}, 512, 512}, {Rect{W: 1, H: 1}, 1, 1},
 	} {
-		if px := iconCoverPx(r, tc.vbW, tc.vbH); px < 1 || px > maxCoverSide {
-			t.Errorf("viewBox %g x %g: cover size %d outside [1, %d]", tc.vbW, tc.vbH, px, maxCoverSide)
+		if w, h := iconStretchPx(tc.r); w != tc.w || h != tc.h {
+			t.Errorf("box %v: stretch %dx%d, want %dx%d", tc.r, w, h, tc.w, tc.h)
 		}
 	}
-	if px := iconCoverPx(r, 5e-324, 1); px != maxCoverSide {
-		t.Errorf("denormal viewBox width: cover size %d, want %d", px, maxCoverSide)
+}
+
+// TestIconStretchOfDegenerateViewBoxIsBounded: a denormal or huge viewBox cannot
+// make the per-axis scale ask for more than the box: the rasteriser is handed
+// the box size, and an absurd scale is refused by its own ceiling, drawing nothing.
+func TestIconStretchOfDegenerateViewBoxIsBounded(t *testing.T) {
+	for _, vb := range []string{"0 0 5e-324 1", "0 0 1 5e-324", "0 0 1e308 1e-308", "0 0 1e-308 1e308"} {
+		doc := `<svg xmlns="http://www.w3.org/2000/svg" viewBox="` + vb + `" preserveAspectRatio="none"><rect width="1" height="1"/></svg>`
+		ras := rasterizeIconAxes(doc, sha256.Sum256([]byte(doc)), RGBA{A: 255}, 40, 18)
+		if ras.pix != nil && ras.w*ras.h > iconMaxPixels {
+			t.Errorf("viewBox %q: raster %dx%d past the pixel ceiling", vb, ras.w, ras.h)
+		}
 	}
+}
+
+// TestIconStretchWithoutReadableViewBoxIsUniform: rasterizeIconAxes with a
+// height but no readable viewBox falls back to the uniform default scale.
+func TestIconStretchWithoutReadableViewBoxIsUniform(t *testing.T) {
+	const doc = `<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16"><rect width="16" height="16"/></svg>`
+	if ras := rasterizeIconAxes(doc, sha256.Sum256([]byte(doc)), RGBA{A: 255}, 40, 18); ras.pix == nil || ras.w != 32 || ras.h != 32 {
+		t.Errorf("raster %dx%d, want the 32x32 default", ras.w, ras.h)
+	}
+}
+
+// TestClampPxBeforeConversion: a float that is +Inf, NaN or huge
+// becomes an int by clamping, not by a conversion whose result depends on the
+// platform (int(+Inf) is the minimum int on amd64 and the maximum on arm64).
+func TestClampPxBeforeConversion(t *testing.T) {
 	nan, inf := math.NaN(), math.Inf(1)
 	for _, tc := range []struct {
 		v    float64
@@ -327,27 +371,6 @@ func TestPreserveAspectNone(t *testing.T) {
 		if got := preserveAspectIsNone(v); got != want {
 			t.Errorf("preserveAspectIsNone(%q) = %v, want %v", v, got, want)
 		}
-	}
-}
-
-// TestIconCoverPx: the "none" raster covers the box on both axes (the blit may
-// only shrink), whatever the viewBox shape and the box shape.
-func TestIconCoverPx(t *testing.T) {
-	for _, tc := range []struct {
-		r        Rect
-		vbW, vbH float64
-	}{
-		{Rect{W: 40, H: 18}, 10, 10}, {Rect{W: 10, H: 40}, 20, 10}, {Rect{W: 40, H: 10}, 10, 20},
-		{Rect{W: 7, H: 7}, 24, 12}, {Rect{W: 30, H: 30}, 3, 1},
-	} {
-		px := iconCoverPx(tc.r, tc.vbW, tc.vbH)
-		s := float64(px) / max(tc.vbW, tc.vbH)
-		if tc.vbW*s < float64(tc.r.W)-0.5 || tc.vbH*s < float64(tc.r.H)-0.5 {
-			t.Errorf("box %v viewBox %gx%g: raster %gx%g does not cover the box", tc.r, tc.vbW, tc.vbH, tc.vbW*s, tc.vbH*s)
-		}
-	}
-	if px := iconCoverPx(Rect{W: 5000, H: 5000}, 1, 1); px != maxIconPx {
-		t.Errorf("unbounded cover size %d, want %d", px, maxIconPx)
 	}
 }
 

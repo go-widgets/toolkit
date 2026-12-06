@@ -5,7 +5,7 @@ go 1.27.4
 require (
 	github.com/go-crdt/collab v0.84.0
 	github.com/go-crdt/crdt v0.59.0
-	github.com/go-gfx/gfx v0.42.0
+	github.com/go-gfx/gfx v0.44.0
 	github.com/go-icons/iconoir v0.3.0
 	github.com/go-images/images v0.3.0
 	github.com/go-opentype/fonts v0.14.0
@@ -23,7 +23,7 @@ require (
 	github.com/andybalholm/brotli v1.3.0 // indirect
 	github.com/coder/websocket v1.8.15 // indirect
 	github.com/dsnet/compress v0.0.2-0.20230904184137-39efe44ab707 // indirect
-	github.com/go-simd/floats v0.42.0 // indirect
+	github.com/go-simd/floats v0.44.0 // indirect
 	golang.org/x/net v0.62.0 // indirect
 	golang.org/x/sys v0.50.0 // indirect
 	golang.org/x/text v0.43.0 // indirect

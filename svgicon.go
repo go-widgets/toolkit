@@ -40,11 +40,11 @@ func drawBuiltinIcon(p painter.Painter, r Rect, name string, ink RGBA) {
 // HiDPI host hands the logical box times its ratio) — for a [TreeTableNode.Icon], or anywhere a
 // func(painter.Painter, Rect, RGBA) drawer is wanted. A root
 // preserveAspectRatio="none" (SVG 2 §8.7) stretches the viewBox over the box
-// instead: the rasteriser has one uniform scale, so it is rasterised with both
-// axes at least the box and the blit only shrinks (never an enlarged bitmap) --
-// unless the document is so elongated that covering the box would need more
-// than 512x512 pixels or a side past 4096 (a 1000x1 viewBox in a 40x18 box):
-// then the raster is held to that bound and the blit enlarges the short axis.
+// instead: it is rasterised straight to the box with one scale per axis
+// (svg.Options.ScaleX and ScaleY), so the blit is 1:1 and no column or row is
+// dropped -- unless the box itself is past 512x512 pixels' worth of area or a
+// side past 4096: then the raster is shrunk in proportion to that bound and the
+// blit enlarges it.
 // The root is read by local name (<svg:svg> works). Looking for it costs at
 // most 64 KiB of text and markup before the root start tag, which may itself be
 // at most 64 KiB; comments, the XML declaration and the doctype before it are
@@ -82,15 +82,14 @@ func SVGIcon(doc string) func(p painter.Painter, r Rect, ink RGBA) {
 		if !ok {
 			return
 		}
-		px := iconFitPx(r, meta.vbW, meta.vbH)
+		px, py := iconFitPx(r, meta.vbW, meta.vbH), 0
 		if meta.stretch {
-			// "none": the rasteriser has one uniform scale (svg.Options.Scale), no
-			// per-axis one, so rasterise uniformly with BOTH axes at least the
-			// box's and let the blit below only ever shrink an axis, never
-			// enlarge one nearest-neighbour.
-			px = iconCoverPx(r, meta.vbW, meta.vbH)
+			// "none": rasterise straight to the box with one scale per axis
+			// (svg.Options.ScaleX/ScaleY), so no column or row is dropped by a
+			// nearest-neighbour shrink; only a box past the pixel bound is enlarged.
+			px, py = iconStretchPx(r)
 		}
-		ras := rasterizeIconSum(doc, sum, ink, px)
+		ras := rasterizeIconAxes(doc, sum, ink, px, py)
 		if ras.pix == nil {
 			return
 		}
@@ -182,23 +181,19 @@ func preserveAspectIsNone(v string) bool {
 	return len(par) > 0 && par[0] == "none"
 }
 
-// iconCoverPx is the longer-side raster size of an icon with viewBox vbW x vbH
-// scaled uniformly so BOTH axes cover box r (the larger of the two scales). It
-// is what "none" rasterises at: the blit then only shrinks an axis. The raster
-// is held to maxIconPx*maxIconPx pixels and maxCoverSide on a side, so an
-// elongated viewBox (100x1 in a 40x18 box needs 1800x18, within both) keeps
-// every axis at least the box, and only a document too elongated for the bound
-// (1000x1 would need 18000x18) falls short, its short axis then enlarged by the
-// blit. The float is clamped before it becomes an int: a conversion of +Inf or
-// NaN is platform-dependent.
-func iconCoverPx(r Rect, vbW, vbH float64) int {
-	s := max(float64(r.W)/vbW, float64(r.H)/vbH)
-	long := min(s*max(vbW, vbH), 1e9) // +Inf (a denormal viewBox) becomes finite
-	aspect := min(vbW, vbH) / max(vbW, vbH)
-	if long*long*aspect > maxIconPx*maxIconPx {
-		long = math.Sqrt(maxIconPx * maxIconPx / aspect)
+// iconStretchPx is the raster size, width and height, that "none" rasterises
+// at: the box itself, one scale per axis, so the blit is 1:1. The raster is held
+// to maxCoverSide on a side and maxIconPx*maxIconPx pixels (a box past that is
+// shrunk in proportion and the blit enlarges it), whatever the viewBox, so a
+// denormal or elongated viewBox cannot ask for more: the scale is the size over
+// the viewBox, never the other way round.
+func iconStretchPx(r Rect) (int, int) {
+	w, h := clampPx(float64(r.W), maxCoverSide), clampPx(float64(r.H), maxCoverSide)
+	if a := float64(w) * float64(h); a > maxIconPx*maxIconPx {
+		k := math.Sqrt(maxIconPx * maxIconPx / a)
+		w, h = clampPx(float64(w)*k, maxCoverSide), clampPx(float64(h)*k, maxCoverSide)
 	}
-	return clampPx(math.Ceil(long), maxCoverSide)
+	return w, h
 }
 
 // clampPx converts a size to int in [1, hi]: NaN and anything below 1 are 1,
@@ -251,6 +246,7 @@ type iconKey struct {
 	doc  [sha256.Size]byte
 	ink  RGBA
 	size int
+	h    int // 0 for a uniform scale; else the height of a per-axis ("none") raster
 }
 
 // The icon cache is bounded, because the documents may come from a server and
@@ -325,11 +321,18 @@ func rasterizeIcon(doc string, ink RGBA, size int) iconRaster {
 // rasterizeIconSum is rasterizeIcon with the document's digest already taken,
 // so a drawer hashes its document once rather than once per frame.
 func rasterizeIconSum(doc string, sum [sha256.Size]byte, ink RGBA, size int) iconRaster {
-	key := iconKey{doc: sum, ink: ink, size: size}
+	return rasterizeIconAxes(doc, sum, ink, size, 0)
+}
+
+// rasterizeIconAxes is rasterizeIconSum for a "none" icon: h > 0 rasterises the
+// viewBox to exactly size x h pixels (one scale per axis); h == 0 is the uniform
+// path, the viewBox's longer side being size.
+func rasterizeIconAxes(doc string, sum [sha256.Size]byte, ink RGBA, size, h int) iconRaster {
+	key := iconKey{doc: sum, ink: ink, size: size, h: h}
 	if ras, ok := iconCache.get(key); ok {
 		return ras
 	}
-	ras := safeRasterize(doc, ink, size)
+	ras := safeRasterize(doc, ink, size, h)
 	iconCache.put(key, ras)
 	return ras
 }
@@ -350,14 +353,20 @@ var rasterizeSVG = svg.Rasterize
 // safeRasterize renders one icon. Any failure -- a refused document, a parse
 // error or a panic inside the rasteriser -- yields the empty raster, so an
 // icon that fails draws nothing and never takes the program down.
-func safeRasterize(doc string, ink RGBA, size int) (ras iconRaster) {
+func safeRasterize(doc string, ink RGBA, size, h int) (ras iconRaster) {
 	defer func() {
 		if recover() != nil {
 			ras = iconRaster{}
 		}
 	}()
+	scale, sx, sy := iconScale(doc, float64(size)), 0.0, 0.0
+	if vw, vh := svgViewBoxSize(doc); h > 0 && vw > 0 && vh > 0 {
+		scale, sx, sy = 0, float64(size)/vw, float64(h)/vh
+	}
 	res, err := rasterizeSVG(doc, svg.Options{
-		Scale:       iconScale(doc, float64(size)),
+		Scale:       scale,
+		ScaleX:      sx,
+		ScaleY:      sy,
 		Ink:         color.RGBA{R: ink.R, G: ink.G, B: ink.B, A: ink.A},
 		MaxBytes:    iconMaxBytes,
 		MaxElements: iconMaxElements,
