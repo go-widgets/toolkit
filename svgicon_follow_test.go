@@ -231,7 +231,8 @@ func TestSVGAttributePrecedence(t *testing.T) {
 		{"prefixed before", `<svg xmlns:x="u" x:viewBox="0 0 1 1" viewBox="0 0 24 12"/>`, 24, 12},
 		{"prefixed between", `<svg xmlns:x="u" x:viewBox="0 0 2 2" viewBox="0 0 24 12" y:viewBox="0 0 3 3"/>`, 24, 12},
 		{"prefixed only", `<svg xmlns:x="u" x:viewBox="0 0 5 6"/>`, 5, 6},
-		{"two prefixed, last wins", `<svg xmlns:x="u" x:viewBox="0 0 5 6" y:viewBox="0 0 7 8"/>`, 7, 8},
+		{"two prefixed, first wins", `<svg xmlns:x="u" x:viewBox="0 0 5 6" y:viewBox="0 0 7 8"/>`, 5, 6},
+		{"two prefixed then plain", `<svg xmlns:x="u" x:viewBox="0 0 5 6" y:viewBox="0 0 7 8" viewBox="0 0 9 4"/>`, 9, 4},
 	} {
 		if w, h := svgViewBoxSize(tc.doc); w != tc.w || h != tc.h {
 			t.Errorf("%s: viewBox %g x %g, want %g x %g", tc.name, w, h, tc.w, tc.h)
@@ -290,6 +291,11 @@ func TestIconStretchPxBounds(t *testing.T) {
 		{Rect{W: 40, H: 18}, 40, 18}, {Rect{W: 18, H: 40}, 18, 40}, {Rect{W: 512, H: 512}, 512, 512},
 		{Rect{W: 1024, H: 1024}, 512, 512}, {Rect{W: 4096, H: 64}, 4096, 64}, {Rect{W: 1 << 30, H: 1}, 4096, 1},
 		{Rect{W: 5000, H: 5000}, 512, 512}, {Rect{W: 1, H: 1}, 1, 1},
+		// Past the side bound alone (area 100k, within the area bound): the side is
+		// held to 4096 and the other axis follows, so the aspect is kept.
+		{Rect{W: 10000, H: 10}, 4096, 4}, {Rect{W: 10, H: 10000}, 4, 4096},
+		// Past both: one factor (the side bound's, the smaller) on both axes.
+		{Rect{W: 10000, H: 100}, 4096, 40},
 	} {
 		if w, h := iconStretchPx(tc.r); w != tc.w || h != tc.h {
 			t.Errorf("box %v: stretch %dx%d, want %dx%d", tc.r, w, h, tc.w, tc.h)
@@ -386,6 +392,37 @@ func TestSVGIconWithoutViewBoxIsCentred(t *testing.T) {
 		}
 		if x*2+w != box.X*2+box.W || y*2+h != box.Y*2+box.H {
 			t.Errorf("box %v: glyph at %d,%d size %d not centred", box, x, y, w)
+		}
+	}
+}
+
+// TestPrefixedViewBoxBesideViewBoxRendersAtTheBox: the root's unprefixed viewBox
+// sizes the icon and the rasteriser agrees (gfx v0.45.0: the unprefixed
+// attribute wins whatever the order), so the raster is the box and is inked, not
+// a 1x1 sized from the foreign attribute. Among several prefixed ones the first
+// wins on both sides.
+func TestPrefixedViewBoxBesideViewBoxRendersAtTheBox(t *testing.T) {
+	for _, tc := range []struct{ name, attrs string }{
+		{"prefixed first", `x:viewBox="0 0 1 1" viewBox="0 0 24 12"`},
+		{"prefixed last", `viewBox="0 0 24 12" x:viewBox="0 0 1 1"`},
+		{"two prefixed, first wins", `x:viewBox="0 0 24 12" y:viewBox="0 0 1 1"`},
+	} {
+		doc := `<svg xmlns="http://www.w3.org/2000/svg" xmlns:x="urn:x" xmlns:y="urn:y" ` + tc.attrs +
+			` preserveAspectRatio="none"><rect width="24" height="12" fill="#000"/></svg>`
+		r := Rect{W: 18, H: 40}
+		pw, ph := iconStretchPx(r)
+		ras := rasterizeIconAxes(doc, sha256.Sum256([]byte(doc)), RGBA{A: 255}, pw, ph)
+		if ras.w != 18 || ras.h != 40 {
+			t.Errorf("%s: raster %dx%d, want the 18x40 box", tc.name, ras.w, ras.h)
+			continue
+		}
+		if ras.pix[(20*ras.w+9)*4+3] == 0 {
+			t.Errorf("%s: the middle of the raster is not inked", tc.name)
+		}
+		p := &counting{Painter: painter.NewPixelPainter(make([]byte, 18*40*4), 18, 40)}
+		SVGIcon(doc)(p, r, RGBA{A: 255})
+		if p.imageW != 18 || p.imageH != 40 {
+			t.Errorf("%s: blit %dx%d, want 18x40", tc.name, p.imageW, p.imageH)
 		}
 	}
 }
