@@ -41,9 +41,18 @@ func drawBuiltinIcon(p painter.Painter, r Rect, name string, ink RGBA) {
 // func(painter.Painter, Rect, RGBA) drawer is wanted. A root
 // preserveAspectRatio="none" (SVG 2 §8.7) stretches the viewBox over the box
 // instead: the rasteriser has one uniform scale, so it is rasterised with both
-// axes at least the box and the blit only shrinks (never an enlarged bitmap).
-// The root is read by local name (<svg:svg> works), in the first 64 KiB only;
-// viewBox entities are decoded, NaN/Inf mean no viewBox, and SVG 2 has no
+// axes at least the box and the blit only shrinks (never an enlarged bitmap) --
+// unless the document is so elongated that covering the box would need more
+// than 512x512 pixels or a side past 4096 (a 1000x1 viewBox in a 40x18 box):
+// then the raster is held to that bound and the blit enlarges the short axis.
+// The root is read by local name (<svg:svg> works). Looking for it costs at
+// most 64 KiB of text and markup before the root start tag, which may itself be
+// at most 64 KiB; comments, the XML declaration and the doctype before it are
+// skipped without counting toward that, but at most 1 MiB of them are skipped
+// (a root past that is not found, so there is no viewBox). An attribute given
+// both prefixed and unprefixed (x:viewBox and viewBox) is the unprefixed one:
+// the SVG-namespace attribute wins, whatever the order. viewBox entities are
+// decoded, NaN/Inf mean no viewBox, and SVG 2 has no
 // "defer", so "defer none" is not none. The SVG is rasterised ONCE per (document, ink, box size) at the
 // size that fits the box — anti-aliased by the rasteriser at the pixels it will
 // be shown at, so a HiDPI host (a larger box under a larger MetricScale) gets a
@@ -132,9 +141,15 @@ var iconMetaCache = struct {
 
 const iconMetaMax = 4096
 
-// svgScanMax bounds how far into a document the root start tag is looked for
-// (comments and the doctype before it are skipped within this prefix).
-const svgScanMax = 64 << 10
+// svgScanMax bounds the work of looking for the root start tag: the text that
+// is not a comment, declaration or doctype before it, and the tag itself.
+// svgSkipMax separately bounds those skipped constructs, which do not count
+// toward svgScanMax: a licence comment or a long doctype before the root must
+// not hide its viewBox, and a bomb of comments must not make the scan unbounded.
+const (
+	svgScanMax = 64 << 10
+	svgSkipMax = 1 << 20
+)
 
 // cachedIconMeta returns the metadata of doc (digest sum). The lock covers the
 // lookup and the insert only; the scan, which is bounded by svgScanMax anyway,
@@ -168,17 +183,43 @@ func preserveAspectIsNone(v string) bool {
 }
 
 // iconCoverPx is the longer-side raster size of an icon with viewBox vbW x vbH
-// scaled uniformly so BOTH axes cover box r (the larger of the two scales),
-// bounded by maxIconPx. It is what "none" rasterises at: the blit then only
-// shrinks an axis.
+// scaled uniformly so BOTH axes cover box r (the larger of the two scales). It
+// is what "none" rasterises at: the blit then only shrinks an axis. The raster
+// is held to maxIconPx*maxIconPx pixels and maxCoverSide on a side, so an
+// elongated viewBox (100x1 in a 40x18 box needs 1800x18, within both) keeps
+// every axis at least the box, and only a document too elongated for the bound
+// (1000x1 would need 18000x18) falls short, its short axis then enlarged by the
+// blit. The float is clamped before it becomes an int: a conversion of +Inf or
+// NaN is platform-dependent.
 func iconCoverPx(r Rect, vbW, vbH float64) int {
 	s := max(float64(r.W)/vbW, float64(r.H)/vbH)
-	return min(max(int(math.Ceil(s*max(vbW, vbH))), 1), maxIconPx)
+	long := min(s*max(vbW, vbH), 1e9) // +Inf (a denormal viewBox) becomes finite
+	aspect := min(vbW, vbH) / max(vbW, vbH)
+	if long*long*aspect > maxIconPx*maxIconPx {
+		long = math.Sqrt(maxIconPx * maxIconPx / aspect)
+	}
+	return clampPx(math.Ceil(long), maxCoverSide)
+}
+
+// clampPx converts a size to int in [1, hi]: NaN and anything below 1 are 1,
+// +Inf and anything past hi are hi.
+func clampPx(v float64, hi int) int {
+	switch {
+	case !(v > 1): // also NaN
+		return 1
+	case v >= float64(hi):
+		return hi
+	}
+	return int(v)
 }
 
 // maxIconPx bounds the raster an icon box may ask for (a 512-px icon is
-// already a page-sized glyph).
-const maxIconPx = 512
+// already a page-sized glyph); maxCoverSide bounds one side of the raster that
+// "none" asks for, whose area is held to maxIconPx squared.
+const (
+	maxIconPx    = 512
+	maxCoverSide = 4096
+)
 
 // iconFitPx is the longer-side raster size of an icon with viewBox vbW x vbH
 // fitted (aspect kept) into box r, bounded. A box that is not the viewBox's
@@ -194,7 +235,7 @@ func iconFitPx(r Rect, vbW, vbH float64) int {
 		s := min(float64(r.W)/vbW, float64(r.H)/vbH)
 		side = s * max(vbW, vbH)
 	}
-	return min(max(int(side+0.5), 1), maxIconPx)
+	return clampPx(side+0.5, maxIconPx)
 }
 
 // iconRaster is a cached rasterised icon: straight-alpha RGBA, w*h pixels.
@@ -362,20 +403,31 @@ func svgViewBoxSize(doc string) (w, h float64) {
 // attributes (quoted values only). Comments, the XML declaration and the
 // doctype before the root are skipped; anything malformed yields nil.
 func svgRootAttrs(doc string) map[string]string {
-	// Every Cut below leaves s empty when its separator is missing, which ends
-	// the walk: an unterminated comment, prolog or text has no root after it.
-	// Only the first svgScanMax bytes are read: a root start tag further in has
-	// no viewBox for our purposes, and the scan cost is bounded.
-	s := doc[:min(len(doc), svgScanMax)]
+	// The walk reads at most svgScanMax+svgSkipMax bytes, so its cost is bounded
+	// whatever the document: an unterminated comment, prolog or text has no root
+	// after it. Text before a tag counts toward svgScanMax; the comments, prolog
+	// and doctype that are skipped count toward svgSkipMax instead.
+	s := doc[:min(len(doc), svgScanMax+svgSkipMax)]
+	work, skipped := 0, 0
 	for {
-		_, s, _ = strings.Cut(s, "<")
+		text, rest, ok := strings.Cut(s, "<")
+		work += len(text) + 1
+		if !ok || work > svgScanMax {
+			return nil
+		}
+		var skip string
 		switch {
-		case strings.HasPrefix(s, "!--"):
-			_, s, _ = strings.Cut(s[3:], "-->")
-		case strings.HasPrefix(s, "?"), strings.HasPrefix(s, "!"):
-			_, s, _ = strings.Cut(s, ">")
+		case strings.HasPrefix(rest, "!--"):
+			skip, s, ok = strings.Cut(rest[3:], "-->")
+			skipped += len(skip) + 6
+		case strings.HasPrefix(rest, "?"), strings.HasPrefix(rest, "!"):
+			skip, s, ok = strings.Cut(rest, ">")
+			skipped += len(skip) + 2
 		default:
-			return svgStartTagAttrs(s)
+			return svgStartTagAttrs(rest[:min(len(rest), svgScanMax)])
+		}
+		if !ok || skipped > svgSkipMax {
+			return nil
 		}
 	}
 }
@@ -395,6 +447,7 @@ func svgStartTagAttrs(s string) map[string]string {
 	}
 	s = s[n:]
 	attrs := map[string]string{}
+	var plain map[string]bool // local names given without a prefix
 	for {
 		s = strings.TrimLeft(s, " \t\r\n/")
 		if s == "" {
@@ -423,9 +476,22 @@ func svgStartTagAttrs(s string) map[string]string {
 		if end < 0 {
 			return nil
 		}
-		_, local, _ := cutLast(name, ':') // attributes by local name, as the rasteriser
-		attrs[local] = html.UnescapeString(s[1 : 1+end])
+		// Attributes are keyed by local name, as the rasteriser reads them. When
+		// one is given both prefixed and unprefixed (x:viewBox and viewBox) the
+		// unprefixed, SVG-namespace one wins, whatever the order; among prefixed
+		// ones the last wins.
+		_, local, prefixed := cutLast(name, ':')
+		val := html.UnescapeString(s[1 : 1+end])
 		s = s[1+end+1:]
+		if !prefixed {
+			attrs[local] = val
+			if plain == nil {
+				plain = map[string]bool{}
+			}
+			plain[local] = true
+		} else if !plain[local] {
+			attrs[local] = val
+		}
 	}
 }
 
