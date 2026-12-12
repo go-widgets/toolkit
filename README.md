@@ -412,6 +412,37 @@ model, not the widget catalogue:
   longer compile). Compare node lists with `reflect.DeepEqual` or an explicit
   equal function, or compare the ids.
 
+## Self-reported damage (unreleased)
+
+A widget can now tell the scene what it changed, instead of the application
+calling `Scene.Invalidate`:
+
+- **`toolkit.Damager`**: embed it in a widget and call `MarkDirty()` (whole
+  widget) or `MarkDirtyRect(r)` (`r` in the widget's own `Bounds()`
+  coordinates) after changing its appearance. The next `Scene.Render` repaints
+  exactly that, several reports in a frame coalescing. Unhosted, both are one
+  nil check and allocate nothing.
+- **`toolkit.DamageSink` / `toolkit.DamageReporter`**: the interfaces a host
+  implements and a widget exposes (`SetDamageSink`, `DamageSink`). The scene
+  attaches its node as the sink when a widget enters it and detaches only that
+  sink when the widget leaves, so a widget moved to another scene keeps the new
+  scene's sink.
+- **Automatic damage in `Scene`**: a widget added to the tree is painted, a
+  removed one leaves its vacated rectangle repainted (and its index entry is
+  freed), a widget moved by a layout pass or between containers is repainted at
+  its old and new place, and a scrolled `ScrollView` is repainted. A report from
+  a widget inside a scrolled `ScrollView` lands where it is painted.
+  `Scene.Invalidate` for a widget in a scrolled view now damages the painted
+  position as well.
+- **`scene/scenetest.SelfReportOracle`**: a test helper that replays a script of
+  model changes without ever calling `Invalidate` and fails when the
+  incrementally repainted framebuffer differs from a full `Draw`.
+
+Rules: every call comes from the UI thread (the one that renders); embed ONE
+`Damager` per widget, at the shallowest depth (a wrapper around another
+reporting widget forwards `SetDamageSink`/`DamageSink`); a change of z-order
+between siblings is not damaged automatically yet. Design: go-widgets/toolkit#662.
+
 ## Architecture
 
 ```text

@@ -50,6 +50,8 @@
 package scene
 
 import (
+	"math"
+
 	"github.com/go-widgets/painter"
 	"github.com/go-widgets/toolkit"
 )
@@ -136,6 +138,9 @@ type Node struct {
 	// yet: the next sync damages it, so a widget added to the tree is painted
 	// without anybody calling Invalidate.
 	fresh bool
+	// offX, offY are the ChildOffset the node's widget painted its children
+	// with at the last sync; a change damages the area it shows them in.
+	offX, offY int
 	// gen is the reconcile pass that last kept this node as a child.
 	gen uint32
 }
@@ -156,7 +161,7 @@ func (n *Node) Damage(r Rect) {
 	} else if isEmpty(r) {
 		return
 	} else {
-		n.pending = union(n.pending, r)
+		n.pending = union(n.pending, clampReport(r))
 	}
 	if !n.queued {
 		n.queued = true
@@ -284,7 +289,9 @@ func (s *Scene) remove(n *Node) {
 			s.remove(c)
 		}
 	}
-	if r, ok := n.W.(toolkit.DamageReporter); ok {
+	// Detach only the sink this node installed: a widget that moved to another
+	// scene already carries that scene's sink, which must stay.
+	if r, ok := n.W.(toolkit.DamageReporter); ok && r.DamageSink() == toolkit.DamageSink(n) {
 		r.SetDamageSink(nil)
 	}
 	delete(s.index, n.W)
@@ -302,6 +309,12 @@ type childClipper interface{ ChildClip() Rect }
 // surface coordinates: each ancestor that paints its children translated shifts
 // it by its ChildOffset, and one that clips them confines it to its ChildClip. A
 // rectangle scrolled out of view comes back empty.
+//
+// Limits: n's ancestors are read as they are NOW, so a rectangle vacated in the
+// same frame in which an ancestor scrolled is mapped through the new offset (the
+// scroll itself is damaged by syncNode, which covers it); and a [SelfDrawer]
+// that also has a ChildOffset is not supported, because the scene paints its
+// children untranslated.
 func surface(n *Node, r Rect) Rect {
 	for a := n.parent; a != nil; a = a.parent {
 		if o, ok := a.W.(childOffsetter); ok {
@@ -322,9 +335,8 @@ func (s *Scene) flushReports() {
 	for i, n := range s.dirtyNodes {
 		s.dirtyNodes[i] = nil
 		n.queued = false
-		if n.s == nil {
-			continue // removed since it reported
-		}
+		// A node removed since it reported needs no check: remove cleared its
+		// full and pending state, so it contributes an empty rectangle.
 		if n.full {
 			s.damage.Add(surface(n, n.lastRect))
 			s.damage.Add(surface(n, n.rect))
@@ -509,10 +521,22 @@ func (s *Scene) sync() { s.syncNode(s.root) }
 // syncNode refreshes one node and returns its subtree bounding box.
 func (s *Scene) syncNode(n *Node) Rect {
 	n.rect = n.W.Bounds()
-	if n.fresh {
-		// A node reconcile just created: nothing of it is on screen yet.
-		n.fresh = false
+	if n.rect != n.lastRect && !n.fresh {
+		// Moved or resized by a layout pass: both the vacated and the new area.
+		s.damage.Add(surface(n, n.lastRect))
 		s.damage.Add(surface(n, n.rect))
+	}
+	if o, ok := n.W.(childOffsetter); ok {
+		// Scrolled (ScrollView, PullToRefresh): its children paint elsewhere, so
+		// the widget is repainted whole.
+		if dx, dy := o.ChildOffset(); dx != n.offX || dy != n.offY {
+			n.offX, n.offY = dx, dy
+			if !n.fresh {
+				// Its own bounds, not just the clip: the widget may paint a
+				// scrollbar that moves with the offset.
+				s.damage.Add(surface(n, n.rect))
+			}
+		}
 	}
 	sub := n.rect
 	// A widget's type is fixed, so childProvider-ness never changes across
@@ -525,6 +549,12 @@ func (s *Scene) syncNode(n *Node) Rect {
 		for _, c := range n.children {
 			sub = union(sub, s.syncNode(c))
 		}
+	}
+	if n.fresh {
+		// A node reconcile just created or moved in: damage it with everything it
+		// carries (its old position, if it moved, was damaged at the move).
+		n.fresh = false
+		s.damage.Add(surface(n, sub))
 	}
 	n.subtree = sub
 	return sub
@@ -558,6 +588,13 @@ func (s *Scene) reconcile(n *Node, kids []toolkit.Widget) {
 		cn := s.index[k]
 		if cn == nil {
 			cn = s.newNode(k)
+		} else if cn.parent != nil && cn.parent != n {
+			// Moved here from another container. Whether that container was
+			// visited before or after this one, the vacated area is damaged now,
+			// while the old ancestors still map it; the next syncNode damages the
+			// new one.
+			s.damage.Add(surface(cn, union(cn.lastRect, cn.subtree)))
+			cn.fresh = true
 		}
 		cn.parent = n
 		cn.gen = s.gen
@@ -605,6 +642,29 @@ func rectIntersect(a, b Rect) Rect {
 	x0, y0 := max(a.X, b.X), max(a.Y, b.Y)
 	x1, y1 := min(a.X+a.W, b.X+b.W), min(a.Y+a.H, b.Y+b.H)
 	return Rect{X: x0, Y: y0, W: x1 - x0, H: y1 - y0}
+}
+
+// reportLimit bounds the coordinates of a reported rectangle so that the sums
+// the scene computes on it cannot overflow an int, even on 32-bit targets.
+const reportLimit = 1 << 29
+
+// clampReport confines a reported, non-empty rectangle to +-reportLimit. Its
+// edges are clamped (not X and W), so a huge rectangle keeps covering what it
+// covered inside the limit. Anything that far out is intersected away later.
+func clampReport(r Rect) Rect {
+	x1 := r.X + r.W
+	if x1 < r.X {
+		x1 = math.MaxInt // X+W overflowed
+	}
+	y1 := r.Y + r.H
+	if y1 < r.Y {
+		y1 = math.MaxInt
+	}
+	x0 := max(r.X, -reportLimit)
+	y0 := max(r.Y, -reportLimit)
+	x1 = min(x1, reportLimit)
+	y1 = min(y1, reportLimit)
+	return Rect{X: x0, Y: y0, W: max(x1-x0, 0), H: max(y1-y0, 0)}
 }
 
 // union returns the bounding box of a and b, ignoring an empty operand.

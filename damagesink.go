@@ -4,6 +4,8 @@
 
 package toolkit
 
+import "reflect"
+
 // DamageSink receives the damage a widget reports about itself. r is in the
 // widget's own Bounds() coordinates: its origin is the top-left corner of the
 // widget's Bounds, so Rect{X: 0, Y: 0, W: 8, H: 8} is the widget's top-left 8x8
@@ -13,25 +15,58 @@ package toolkit
 // repaints what was reported at its next frame (the same deferred model as
 // AppKit setNeedsDisplayInRect:, Qt QWidget::update and GTK
 // gtk_widget_queue_draw), and several reports in one frame coalesce.
+//
+// Like a Scene, a sink is not safe for concurrent use: Damage must be called
+// from the UI thread (the one that lays out, draws and renders), never from a
+// timer or worker goroutine; post the change to the UI thread first.
 type DamageSink interface{ Damage(r Rect) }
 
 // DamageReporter is implemented by widgets that report their own damage. The
 // host calls SetDamageSink(sink) when the widget enters its scene and
-// SetDamageSink(nil) when the widget leaves it. [Damager] is the ready-made
-// implementation to embed.
-type DamageReporter interface{ SetDamageSink(DamageSink) }
+// SetDamageSink(nil) when the widget leaves it, but only if DamageSink() still
+// returns its own sink: a widget moved to another scene keeps the new host's
+// sink. [Damager] is the ready-made implementation to embed.
+type DamageReporter interface {
+	// SetDamageSink attaches the host's sink, or detaches it when s is nil.
+	SetDamageSink(s DamageSink)
+	// DamageSink returns the sink currently attached, nil if none. A host uses
+	// it to detach only a sink it installed itself (compare-and-detach).
+	DamageSink() DamageSink
+}
 
 // Damager is embedded by a widget to report its own damage. Its zero value is
 // "not hosted": MarkDirty and MarkDirtyRect are then one nil check, with no
 // allocation, so a widget used outside a damage-aware host pays nothing.
 //
+// Embed exactly one Damager per widget, at the shallowest depth: when a widget
+// embeds a Damager of its own AND another self-reporting widget (which embeds a
+// Damager too), Go promotes the shallower one, and the inner widget then reports
+// to a sink nobody attaches; two Damagers at the same depth make the selector
+// ambiguous and the outer type silently stops being a [DamageReporter]. A widget
+// that wraps another reporting widget must forward SetDamageSink and DamageSink
+// to it explicitly.
+//
+// A Damager is for the UI thread only (see [DamageSink]).
+//
 // The method is named MarkDirty and not Damage because [Surface] already has a
 // Damage field, and a widget embedding both would not compile.
 type Damager struct{ sink DamageSink }
 
-// SetDamageSink attaches the host's sink, or detaches it when s is nil. It makes
-// every widget that embeds Damager a [DamageReporter].
-func (d *Damager) SetDamageSink(s DamageSink) { d.sink = s }
+// SetDamageSink attaches the host's sink, or detaches it when s is nil. A typed
+// nil (a nil pointer wrapped in the interface) is treated as nil. It makes every
+// widget that embeds Damager a [DamageReporter].
+func (d *Damager) SetDamageSink(s DamageSink) {
+	if s != nil {
+		if v := reflect.ValueOf(s); v.Kind() == reflect.Pointer && v.IsNil() {
+			s = nil
+		}
+	}
+	d.sink = s
+}
+
+// DamageSink returns the sink currently attached, nil when the widget is not
+// hosted.
+func (d *Damager) DamageSink() DamageSink { return d.sink }
 
 // MarkDirty reports that the whole widget changed and must be repainted at the
 // host's next frame. It is a no-op while the widget is not hosted.

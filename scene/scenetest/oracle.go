@@ -32,6 +32,14 @@ import (
 // step. root is laid out to fill a w x h surface. th may be nil for the default
 // light theme.
 //
+// The oracle verifies the tree it is given: it lays root out once, before the
+// first frame, and from then on only the script changes it, so the reference
+// Draw and the incremental frames see the very same widgets. A tree is
+// therefore consumed by one call; build a fresh one per scenario. The three
+// modes of #662 section 5 are scenarios of this one function: a widget at the
+// top level, a widget inside a scrolled ScrollView, and widgets added or
+// removed by a script step.
+//
 // It returns the number of steps that produced no damage at all, so a caller can
 // assert that a mutation which should be visible was not silently dropped.
 func SelfReportOracle(t testing.TB, root toolkit.Widget, w, h int, th *toolkit.Theme, script []func()) (quiet int) {
@@ -40,6 +48,7 @@ func SelfReportOracle(t testing.TB, root toolkit.Widget, w, h int, th *toolkit.T
 		th = toolkit.DefaultLight()
 	}
 	full := scene.Rect{X: 0, Y: 0, W: w, H: h}
+	root.SetBounds(full) // the only time the oracle touches the tree's geometry
 	host := scene.NewHostRoot(root)
 	host.SetBounds(full)
 
@@ -51,7 +60,6 @@ func SelfReportOracle(t testing.TB, root toolkit.Widget, w, h int, th *toolkit.T
 	check := func(label string) bool {
 		clear(fresh)
 		fp.FillRect(full, th.Background)
-		root.SetBounds(full)
 		root.Draw(fp, th)
 		if !bytes.Equal(persisted, fresh) {
 			t.Errorf("%s: incremental framebuffer differs from a full Draw (%d px differ)",
