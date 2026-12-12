@@ -257,6 +257,22 @@ func TestPartialReportIsTranslatedClampedAndCoalesced(t *testing.T) {
 	}
 }
 
+// An empty report records nothing at all: no queue entry, no dirty flag.
+func TestEmptyReportIsNotRecorded(t *testing.T) {
+	w := newRep(Rect{X: 20, Y: 10, W: 30, H: 30}, red)
+	root := newGroup(Rect{X: 0, Y: 0, W: 100, H: 80}, grey, w)
+	s := New(root)
+	_, p := newBuf(100, 80)
+	s.Render(p, th())
+
+	n := s.index[w]
+	w.MarkDirtyRect(Rect{X: 3, Y: 3, W: 0, H: 4})
+	w.MarkDirtyRect(Rect{X: 3, Y: 3, W: 4, H: -1})
+	if n.Dirty() || n.queued || len(s.dirtyNodes) != 0 {
+		t.Fatalf("an empty report was recorded: dirty=%v queued=%v queue=%d", n.Dirty(), n.queued, len(s.dirtyNodes))
+	}
+}
+
 func TestSelfReportOnMovedWidgetDamagesOldAndNew(t *testing.T) {
 	w := newRep(Rect{X: 10, Y: 10, W: 10, H: 10}, red)
 	root := newGroup(Rect{X: 0, Y: 0, W: 100, H: 80}, grey, w)
