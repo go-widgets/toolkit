@@ -282,7 +282,9 @@ func TestIconStretchKeepsEveryColumn(t *testing.T) {
 }
 
 // TestIconStretchPxBounds: the "none" raster is the box, held to maxCoverSide on
-// a side and maxIconPx squared pixels, shrunk in proportion past that.
+// a side and maxIconPx squared pixels, each axis clamped on its own (the blit
+// stretches each axis to the box anyway): the long side to maxCoverSide, the
+// short side to min(box, maxIconPx^2 / long side).
 func TestIconStretchPxBounds(t *testing.T) {
 	for _, tc := range []struct {
 		r    Rect
@@ -291,11 +293,12 @@ func TestIconStretchPxBounds(t *testing.T) {
 		{Rect{W: 40, H: 18}, 40, 18}, {Rect{W: 18, H: 40}, 18, 40}, {Rect{W: 512, H: 512}, 512, 512},
 		{Rect{W: 1024, H: 1024}, 512, 512}, {Rect{W: 4096, H: 64}, 4096, 64}, {Rect{W: 1 << 30, H: 1}, 4096, 1},
 		{Rect{W: 5000, H: 5000}, 512, 512}, {Rect{W: 1, H: 1}, 1, 1},
-		// Past the side bound alone (area 100k, within the area bound): the side is
-		// held to 4096 and the other axis follows, so the aspect is kept.
-		{Rect{W: 10000, H: 10}, 4096, 4}, {Rect{W: 10, H: 10000}, 4, 4096},
-		// Past both: one factor (the side bound's, the smaller) on both axes.
-		{Rect{W: 10000, H: 100}, 4096, 40},
+		// Past the side bound alone: the long side is held to 4096, the short one
+		// keeps its own size (it is within the area bound).
+		{Rect{W: 10000, H: 10}, 4096, 10}, {Rect{W: 10, H: 10000}, 10, 4096},
+		{Rect{W: 5120, H: 40}, 4096, 40},
+		// Past both: the short side is held to the area bound over the long side.
+		{Rect{W: 10000, H: 100}, 4096, 64}, {Rect{W: 100, H: 10000}, 64, 4096},
 	} {
 		if w, h := iconStretchPx(tc.r); w != tc.w || h != tc.h {
 			t.Errorf("box %v: stretch %dx%d, want %dx%d", tc.r, w, h, tc.w, tc.h)
@@ -392,6 +395,61 @@ func TestSVGIconWithoutViewBoxIsCentred(t *testing.T) {
 		}
 		if x*2+w != box.X*2+box.W || y*2+h != box.Y*2+box.H {
 			t.Errorf("box %v: glyph at %d,%d size %d not centred", box, x, y, w)
+		}
+	}
+}
+
+// TestIconStretchOfALongBarKeepsEveryStripe: a 5120x40 box of 40 alternating
+// one-unit stripes. Each axis is clamped alone, so the 40 rows stay 40 and every
+// stripe is a row (39 transitions down a column); shrinking both axes by one
+// factor made a 4096x32 raster that merged them (15 transitions).
+func TestIconStretchOfALongBarKeepsEveryStripe(t *testing.T) {
+	for _, width := range []int{5120, 7680} {
+		stripesOfABar(t, width)
+	}
+}
+
+func stripesOfABar(t *testing.T, width int) {
+	var b strings.Builder
+	fmt.Fprintf(&b, `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 %d 40" preserveAspectRatio="none">`, width)
+	for i := 0; i < 40; i += 2 {
+		fmt.Fprintf(&b, `<rect y="%d" width="%d" height="1" fill="#000"/>`, i, width)
+	}
+	b.WriteString(`</svg>`)
+	doc := b.String()
+	pw, ph := iconStretchPx(Rect{W: width, H: 40})
+	if pw != 4096 || ph != 40 {
+		t.Fatalf("%d: stretch size %dx%d, want 4096x40", width, pw, ph)
+	}
+	ras := rasterizeIconAxes(doc, sha256.Sum256([]byte(doc)), RGBA{A: 255}, pw, ph)
+	if ras.w != pw || ras.h != ph {
+		t.Fatalf("raster %dx%d, want %dx%d", ras.w, ras.h, pw, ph)
+	}
+	transitions, prev := 0, ras.pix[(0*ras.w+ras.w/2)*4+3] >= 128
+	for y := 1; y < ras.h; y++ {
+		on := ras.pix[(y*ras.w+ras.w/2)*4+3] >= 128
+		if on != prev {
+			transitions++
+		}
+		prev = on
+	}
+	if transitions != 39 {
+		t.Errorf("%d wide: %d stripe transitions down the middle column, want 39", width, transitions)
+	}
+}
+
+// TestRepeatedUnprefixedAttributeKeepsTheFirst: gfx keeps the FIRST of a
+// repeated attribute, so the toolkit sizes the icon from the same one.
+func TestRepeatedUnprefixedAttributeKeepsTheFirst(t *testing.T) {
+	for _, tc := range []struct {
+		name, doc string
+		w, h      float64
+	}{
+		{"two plain", `<svg viewBox="0 0 24 12" viewBox="0 0 1 1"/>`, 24, 12},
+		{"plain, prefixed, plain", `<svg xmlns:x="u" viewBox="0 0 24 12" x:viewBox="0 0 3 3" viewBox="0 0 1 1"/>`, 24, 12},
+	} {
+		if w, h := svgViewBoxSize(tc.doc); w != tc.w || h != tc.h {
+			t.Errorf("%s: viewBox %g x %g, want %g x %g", tc.name, w, h, tc.w, tc.h)
 		}
 	}
 }

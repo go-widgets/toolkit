@@ -186,13 +186,32 @@ func preserveAspectIsNone(v string) bool {
 // to maxCoverSide on a side and maxIconPx*maxIconPx pixels, whatever the
 // viewBox, so a denormal or elongated viewBox cannot ask for more: the scale is
 // the size over the viewBox, never the other way round. A box past either bound
-// is shrunk by ONE factor on both axes (the smaller of the two that each bound
-// needs), so the raster keeps the box's aspect and the blit enlarges it evenly
-// (10000x100 is 4096x40, not a 4096x80 that the side clamp alone would leave).
+// is clamped PER AXIS, not in proportion: the blit stretches each axis to the
+// box anyway, so a shared factor would only throw away rows of the short axis
+// (a 5120x40 bar of 1-unit stripes would lose most of them). The long side is
+// at most maxCoverSide, the short side at most min(box, maxIconPx^2 / long
+// side): 10000x10 is 4096x10, 10000x100 is 4096x64. A box past maxIconPx on
+// BOTH axes has no short side to spare and shrinks by one factor to the area
+// bound (1024x1024 is 512x512).
 func iconStretchPx(r Rect) (int, int) {
-	w, h := float64(max(r.W, 1)), float64(max(r.H, 1))
-	k := min(1, maxCoverSide/max(w, h), math.Sqrt(maxIconPx*maxIconPx/(w*h)))
-	return clampPx(w*k, maxCoverSide), clampPx(h*k, maxCoverSide)
+	w := min(float64(max(r.W, 1)), maxCoverSide)
+	h := min(float64(max(r.H, 1)), maxCoverSide)
+	const area = maxIconPx * maxIconPx
+	switch {
+	case w <= maxIconPx || h <= maxIconPx:
+		// A bar: only its short side gives way to the area bound.
+		if w >= h {
+			h = min(h, area/w)
+		} else {
+			w = min(w, area/h)
+		}
+	default:
+		// Past maxIconPx on both axes (so past the area bound): no short side to
+		// spare, both give way by the one factor that meets the bound.
+		k := math.Sqrt(area / (w * h))
+		w, h = w*k, h*k
+	}
+	return clampPx(w, maxCoverSide), clampPx(h, maxCoverSide)
 }
 
 // clampPx converts a size to int in [1, hi]: NaN and anything below 1 are 1,
@@ -455,7 +474,7 @@ func svgStartTagAttrs(s string) map[string]string {
 	}
 	s = s[n:]
 	attrs := map[string]string{}
-	var plain map[string]bool // local names given without a prefix
+	plain := map[string]bool{} // local names already given without a prefix
 	for {
 		s = strings.TrimLeft(s, " \t\r\n/")
 		if s == "" {
@@ -494,11 +513,11 @@ func svgStartTagAttrs(s string) map[string]string {
 		_, seen := attrs[local]
 		switch {
 		case !prefixed:
-			attrs[local] = val
-			if plain == nil {
-				plain = map[string]bool{}
+			// The first unprefixed one wins too (gfx keeps the first).
+			if !plain[local] {
+				attrs[local] = val
+				plain[local] = true
 			}
-			plain[local] = true
 		case !seen:
 			attrs[local] = val
 		}
