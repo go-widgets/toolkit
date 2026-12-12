@@ -511,6 +511,12 @@ func TestSVGStartTagAttrsAllocs(t *testing.T) {
 	if n := testing.AllocsPerRun(100, func() { svgStartTagAttrs(tag) }); n > 2 {
 		t.Errorf("%v allocations per parse, want at most 2", n)
 	}
+	// A tag with 11 attributes grows the map; the bound discriminates the
+	// previous head f61fcc1 (8 allocations) from the merged one (5).
+	const wide = `svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 12" width="24" height="12" fill="none" stroke="#000" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="icon" id="i">`
+	if n := testing.AllocsPerRun(100, func() { svgStartTagAttrs(wide) }); n > 5 {
+		t.Errorf("11 attributes: %v allocations per parse, want at most 5", n)
+	}
 }
 
 // TestRepeatedUnprefixedAttributeKeepsTheFirst: gfx keeps the FIRST of a
@@ -522,6 +528,9 @@ func TestRepeatedUnprefixedAttributeKeepsTheFirst(t *testing.T) {
 	}{
 		{"two plain", `<svg viewBox="0 0 24 12" viewBox="0 0 1 1"/>`, 24, 12},
 		{"plain, prefixed, plain", `<svg xmlns:x="u" viewBox="0 0 24 12" x:viewBox="0 0 3 3" viewBox="0 0 1 1"/>`, 24, 12},
+		// The first unprefixed one replaces the prefixed value and must then
+		// stop being replaceable (delete(viaPrefix, local)): B wins, not C.
+		{"prefixed, plain, plain", `<svg xmlns:x="u" x:viewBox="0 0 3 3" viewBox="0 0 7 8" viewBox="0 0 9 4"/>`, 7, 8},
 	} {
 		if w, h := svgViewBoxSize(tc.doc); w != tc.w || h != tc.h {
 			t.Errorf("%s: viewBox %g x %g, want %g x %g", tc.name, w, h, tc.w, tc.h)
