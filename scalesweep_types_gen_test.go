@@ -72,6 +72,7 @@ var sweepTypes = []struct {
 	{"ContextMenu", func() any { return NewContextMenu(nil) }},
 	{"ContrastBadge", func() any { return NewContrastBadge(zero[RGBA](), zero[RGBA]()) }},
 	{"CycleButton", func() any { return NewCycleButton() }},
+	{"Damager", func() any { return new(Damager) }},
 	{"DatabaseEditor", func() any { return NewDatabaseEditor(zero[DataSource]()) }},
 	{"DatabaseInfo", func() any { return new(DatabaseInfo) }},
 	{"Date", func() any { return new(Date) }},

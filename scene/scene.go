@@ -121,7 +121,53 @@ type Node struct {
 	// Maintained by reconcile so Invalidate can walk the ancestor chain in
 	// O(depth) instead of scanning the index.
 	parent *Node
+
+	// s is the scene this node belongs to; nil once the node has left the tree,
+	// which turns a late [Node.Damage] from a detached widget into a no-op.
+	s *Scene
+	// pending is the union of the partial rectangles the widget reported since
+	// the last Render, in the widget's own Bounds coordinates; full means the
+	// widget reported itself whole. queued says the node is already on the
+	// scene's dirtyNodes list, so a second report does not add it twice.
+	pending Rect
+	full    bool
+	queued  bool
+	// fresh marks a node created by reconcile whose rect has not been damaged
+	// yet: the next sync damages it, so a widget added to the tree is painted
+	// without anybody calling Invalidate.
+	fresh bool
+	// gen is the reconcile pass that last kept this node as a child.
+	gen uint32
 }
+
+// Damage implements [toolkit.DamageSink]: the node mirroring a widget is the
+// sink the scene hands it. It only RECORDS the report (a union into pending and,
+// the first time, an append to a reused slice); the pixels are repainted by the
+// next Render, which maps the rectangle to surface coordinates. It never
+// allocates in the steady state. r is in the widget's Bounds coordinates; the
+// zero Rect means the whole widget, and any other empty Rect is ignored.
+func (n *Node) Damage(r Rect) {
+	s := n.s
+	if s == nil {
+		return // the widget left the scene
+	}
+	if r == (Rect{}) {
+		n.full = true
+	} else if isEmpty(r) {
+		return
+	} else {
+		n.pending = union(n.pending, r)
+	}
+	if !n.queued {
+		n.queued = true
+		s.dirtyNodes = append(s.dirtyNodes, n)
+	}
+	for m := n; m != nil; m = m.parent {
+		m.dirty = true
+	}
+}
+
+var _ toolkit.DamageSink = (*Node)(nil)
 
 // Children returns the node's child nodes in draw order (earlier under later).
 // Exposed so a consumer can introspect the retained tree; the slice is owned by
@@ -211,6 +257,86 @@ type Scene struct {
 
 	damage RegionSet // accumulates invalidations between renders
 	blit   RegionSet // the region drawn (and returned) by the current Render
+
+	dirtyNodes []*Node // nodes whose widget reported damage since the last Render
+	gen        uint32  // reconcile pass counter, see Node.gen
+}
+
+// newNode creates the retained node for w and attaches it as w's damage sink when
+// w reports its own damage (see [toolkit.DamageReporter]).
+func (s *Scene) newNode(w toolkit.Widget) *Node {
+	n := &Node{W: w, s: s, fresh: true}
+	s.index[w] = n
+	if r, ok := w.(toolkit.DamageReporter); ok {
+		r.SetDamageSink(n)
+	}
+	return n
+}
+
+// remove takes n and its subtree out of the scene: the vacated rectangles are
+// damaged (so what was underneath is repainted), the widgets' sinks are detached
+// and their index entries deleted. A descendant that another container has
+// already claimed in this sync is left alone.
+func (s *Scene) remove(n *Node) {
+	s.damage.Add(surface(n, n.lastRect))
+	for _, c := range n.children {
+		if c.parent == n {
+			s.remove(c)
+		}
+	}
+	if r, ok := n.W.(toolkit.DamageReporter); ok {
+		r.SetDamageSink(nil)
+	}
+	delete(s.index, n.W)
+	n.s, n.parent, n.children = nil, nil, nil
+	n.pending, n.full, n.dirty = Rect{}, false, false
+}
+
+// childOffsetter and childClipper mirror the toolkit's unexported interfaces
+// (a11ywalk.go, native.go): a container that PAINTS its children translated
+// (ScrollView, PullToRefresh) and the rectangle it shows them in.
+type childOffsetter interface{ ChildOffset() (dx, dy int) }
+type childClipper interface{ ChildClip() Rect }
+
+// surface maps r, a rectangle in the coordinate space of n's Bounds(), to
+// surface coordinates: each ancestor that paints its children translated shifts
+// it by its ChildOffset, and one that clips them confines it to its ChildClip. A
+// rectangle scrolled out of view comes back empty.
+func surface(n *Node, r Rect) Rect {
+	for a := n.parent; a != nil; a = a.parent {
+		if o, ok := a.W.(childOffsetter); ok {
+			dx, dy := o.ChildOffset()
+			r.X += dx
+			r.Y += dy
+		}
+		if c, ok := a.W.(childClipper); ok {
+			r = rectIntersect(r, c.ChildClip())
+		}
+	}
+	return r
+}
+
+// flushReports turns the damage widgets reported since the last Render into
+// surface-space damage. It runs after sync so that n.rect is current.
+func (s *Scene) flushReports() {
+	for i, n := range s.dirtyNodes {
+		s.dirtyNodes[i] = nil
+		n.queued = false
+		if n.s == nil {
+			continue // removed since it reported
+		}
+		if n.full {
+			s.damage.Add(surface(n, n.lastRect))
+			s.damage.Add(surface(n, n.rect))
+		} else {
+			p := n.pending
+			p.X += n.rect.X
+			p.Y += n.rect.Y
+			s.damage.Add(surface(n, rectIntersect(p, n.rect)))
+		}
+		n.full, n.pending = false, Rect{}
+	}
+	s.dirtyNodes = s.dirtyNodes[:0]
 }
 
 // New builds a scene mirroring the tree rooted at root and seeds a full-surface
@@ -219,11 +345,8 @@ type Scene struct {
 // and its descendants' bounds set); New reads those bounds to size the initial
 // damage.
 func New(root toolkit.Widget) *Scene {
-	s := &Scene{
-		root:  &Node{W: root},
-		index: make(map[toolkit.Widget]*Node),
-	}
-	s.index[root] = s.root
+	s := &Scene{index: make(map[toolkit.Widget]*Node)}
+	s.root = s.newNode(root)
 	s.sync()
 	s.stamp(s.root)
 	s.damage.Add(s.root.subtree)
@@ -243,8 +366,8 @@ func (s *Scene) Invalidate(w toolkit.Widget) {
 	if n == nil {
 		return // not part of this scene
 	}
-	s.damage.Add(n.lastRect)
-	s.damage.Add(w.Bounds())
+	s.damage.Add(surface(n, n.lastRect))
+	s.damage.Add(surface(n, w.Bounds()))
 	for m := n; m != nil; m = m.parent {
 		m.dirty = true
 	}
@@ -257,6 +380,7 @@ func (s *Scene) Invalidate(w toolkit.Widget) {
 // per-frame heap allocation in the steady state.
 func (s *Scene) Render(p painter.Painter, th *toolkit.Theme) Region {
 	s.sync()
+	s.flushReports()
 
 	// Move the accumulated damage into blit (to draw + return) and clear the
 	// accumulator, reusing both backing slices — no allocation.
@@ -385,6 +509,11 @@ func (s *Scene) sync() { s.syncNode(s.root) }
 // syncNode refreshes one node and returns its subtree bounding box.
 func (s *Scene) syncNode(n *Node) Rect {
 	n.rect = n.W.Bounds()
+	if n.fresh {
+		// A node reconcile just created: nothing of it is on screen yet.
+		n.fresh = false
+		s.damage.Add(surface(n, n.rect))
+	}
 	sub := n.rect
 	// A widget's type is fixed, so childProvider-ness never changes across
 	// syncs: a leaf stays a leaf (children remain nil) and a container is
@@ -420,6 +549,7 @@ func (s *Scene) reconcile(n *Node, kids []toolkit.Widget) {
 			return
 		}
 	}
+	s.gen++
 	next := make([]*Node, 0, len(kids))
 	for _, k := range kids {
 		if k == nil {
@@ -427,11 +557,18 @@ func (s *Scene) reconcile(n *Node, kids []toolkit.Widget) {
 		}
 		cn := s.index[k]
 		if cn == nil {
-			cn = &Node{W: k}
-			s.index[k] = cn
+			cn = s.newNode(k)
 		}
 		cn.parent = n
+		cn.gen = s.gen
 		next = append(next, cn)
+	}
+	// A child that is no longer listed leaves the scene — unless another
+	// container already claimed it in this sync (a widget moved between parents).
+	for _, oc := range n.children {
+		if oc.gen != s.gen && oc.parent == n {
+			s.remove(oc)
+		}
 	}
 	n.children = next
 }
