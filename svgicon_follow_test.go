@@ -231,7 +231,8 @@ func TestSVGAttributePrecedence(t *testing.T) {
 		{"prefixed before", `<svg xmlns:x="u" x:viewBox="0 0 1 1" viewBox="0 0 24 12"/>`, 24, 12},
 		{"prefixed between", `<svg xmlns:x="u" x:viewBox="0 0 2 2" viewBox="0 0 24 12" y:viewBox="0 0 3 3"/>`, 24, 12},
 		{"prefixed only", `<svg xmlns:x="u" x:viewBox="0 0 5 6"/>`, 5, 6},
-		{"two prefixed, last wins", `<svg xmlns:x="u" x:viewBox="0 0 5 6" y:viewBox="0 0 7 8"/>`, 7, 8},
+		{"two prefixed, first wins", `<svg xmlns:x="u" x:viewBox="0 0 5 6" y:viewBox="0 0 7 8"/>`, 5, 6},
+		{"two prefixed then plain", `<svg xmlns:x="u" x:viewBox="0 0 5 6" y:viewBox="0 0 7 8" viewBox="0 0 9 4"/>`, 9, 4},
 	} {
 		if w, h := svgViewBoxSize(tc.doc); w != tc.w || h != tc.h {
 			t.Errorf("%s: viewBox %g x %g, want %g x %g", tc.name, w, h, tc.w, tc.h)
@@ -281,7 +282,9 @@ func TestIconStretchKeepsEveryColumn(t *testing.T) {
 }
 
 // TestIconStretchPxBounds: the "none" raster is the box, held to maxCoverSide on
-// a side and maxIconPx squared pixels, shrunk in proportion past that.
+// a side and maxIconPx squared pixels, each axis clamped on its own (the blit
+// stretches each axis to the box anyway): the long side to maxCoverSide, the
+// short side to min(box, maxIconPx^2 / long side).
 func TestIconStretchPxBounds(t *testing.T) {
 	for _, tc := range []struct {
 		r    Rect
@@ -290,6 +293,12 @@ func TestIconStretchPxBounds(t *testing.T) {
 		{Rect{W: 40, H: 18}, 40, 18}, {Rect{W: 18, H: 40}, 18, 40}, {Rect{W: 512, H: 512}, 512, 512},
 		{Rect{W: 1024, H: 1024}, 512, 512}, {Rect{W: 4096, H: 64}, 4096, 64}, {Rect{W: 1 << 30, H: 1}, 4096, 1},
 		{Rect{W: 5000, H: 5000}, 512, 512}, {Rect{W: 1, H: 1}, 1, 1},
+		// Past the side bound alone: the long side is held to 4096, the short one
+		// keeps its own size (it is within the area bound).
+		{Rect{W: 10000, H: 10}, 4096, 10}, {Rect{W: 10, H: 10000}, 10, 4096},
+		{Rect{W: 5120, H: 40}, 4096, 40},
+		// Past both: the short side is held to the area bound over the long side.
+		{Rect{W: 10000, H: 100}, 4096, 64}, {Rect{W: 100, H: 10000}, 64, 4096},
 	} {
 		if w, h := iconStretchPx(tc.r); w != tc.w || h != tc.h {
 			t.Errorf("box %v: stretch %dx%d, want %dx%d", tc.r, w, h, tc.w, tc.h)
@@ -386,6 +395,167 @@ func TestSVGIconWithoutViewBoxIsCentred(t *testing.T) {
 		}
 		if x*2+w != box.X*2+box.W || y*2+h != box.Y*2+box.H {
 			t.Errorf("box %v: glyph at %d,%d size %d not centred", box, x, y, w)
+		}
+	}
+}
+
+// TestIconStretchOfALongBarKeepsEveryStripe: a 5120x40 box of 40 alternating
+// one-unit stripes. Each axis is clamped alone, so the 40 rows stay 40 and every
+// stripe is a row (39 transitions down a column); shrinking both axes by one
+// factor made a 4096x32 raster that merged them (15 transitions).
+func TestIconStretchOfALongBarKeepsEveryStripe(t *testing.T) {
+	for _, width := range []int{5120, 7680} {
+		stripesOfABar(t, width)
+	}
+}
+
+func stripesOfABar(t *testing.T, width int) {
+	var b strings.Builder
+	fmt.Fprintf(&b, `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 %d 40" preserveAspectRatio="none">`, width)
+	for i := 0; i < 40; i += 2 {
+		fmt.Fprintf(&b, `<rect y="%d" width="%d" height="1" fill="#000"/>`, i, width)
+	}
+	b.WriteString(`</svg>`)
+	doc := b.String()
+	pw, ph := iconStretchPx(Rect{W: width, H: 40})
+	if pw != 4096 || ph != 40 {
+		t.Fatalf("%d: stretch size %dx%d, want 4096x40", width, pw, ph)
+	}
+	ras := rasterizeIconAxes(doc, sha256.Sum256([]byte(doc)), RGBA{A: 255}, pw, ph)
+	if ras.w != pw || ras.h != ph {
+		t.Fatalf("raster %dx%d, want %dx%d", ras.w, ras.h, pw, ph)
+	}
+	transitions, prev := 0, ras.pix[(0*ras.w+ras.w/2)*4+3] >= 128
+	for y := 1; y < ras.h; y++ {
+		on := ras.pix[(y*ras.w+ras.w/2)*4+3] >= 128
+		if on != prev {
+			transitions++
+		}
+		prev = on
+	}
+	if transitions != 39 {
+		t.Errorf("%d wide: %d stripe transitions down the middle column, want 39", width, transitions)
+	}
+}
+
+// TestIconStretchPxIsContinuous: one pixel more or less of the box never makes
+// the raster jump. Sweeps the short side across maxIconPx and the long side
+// across maxCoverSide; neither side nor the area changes by more than 3 % (or
+// 2 px, for the tiny sides) between adjacent box sizes.
+func TestIconStretchPxIsContinuous(t *testing.T) {
+	near := func(a, b int) bool {
+		d := float64(a - b)
+		return math.Abs(d) <= 2 || math.Abs(d) <= 0.03*float64(max(a, b))
+	}
+	check := func(w0, h0, w1, h1 int) {
+		pw0, ph0 := iconStretchPx(Rect{W: w0, H: h0})
+		pw1, ph1 := iconStretchPx(Rect{W: w1, H: h1})
+		if !near(pw0, pw1) || !near(ph0, ph1) || !near(pw0*ph0, pw1*ph1) {
+			t.Errorf("box %dx%d -> %dx%d but %dx%d -> %dx%d", w0, h0, pw0, ph0, w1, h1, pw1, ph1)
+		}
+	}
+	for h := 100; h < 700; h++ { // short side across maxIconPx (4096x200 included)
+		check(4096, h, 4096, h+1)
+		check(h, 4096, h+1, 4096)
+		check(8000, h, 8000, h+1)
+	}
+	for _, short := range []int{40, 64, 100, 500, 513, 2000} { // long side across maxCoverSide
+		for l := 3900; l < 4400; l++ {
+			check(l, short, l+1, short)
+			check(short, l, short, l+1)
+		}
+	}
+}
+
+// TestIconStretchOfAMidBarKeepsItsStripes: a 4096x500 box of 3-unit horizontal
+// stripes (166 transitions at best). v0.423.0 rastered it 1465x178 (136); a bar
+// branch that jumped to 4096x64 left 11.
+func TestIconStretchOfAMidBarKeepsItsStripes(t *testing.T) {
+	var b strings.Builder
+	b.WriteString(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 4096 500" preserveAspectRatio="none">`)
+	for y := 0; y < 500; y += 6 {
+		fmt.Fprintf(&b, `<rect y="%d" width="4096" height="3" fill="#000"/>`, y)
+	}
+	b.WriteString(`</svg>`)
+	doc := b.String()
+	pw, ph := iconStretchPx(Rect{W: 4096, H: 500})
+	if pw != 1465 || ph != 178 {
+		t.Fatalf("stretch size %dx%d, want 1465x178", pw, ph)
+	}
+	// v0.423.0's one factor to the area bound: 4096x200 was 2317x113 (a bar that
+	// kept only 64 rows is the defect).
+	if w, h := iconStretchPx(Rect{W: 4096, H: 200}); w != 2317 || h != 113 {
+		t.Fatalf("4096x200 stretch size %dx%d, want 2317x113", w, h)
+	}
+	if w, h := iconStretchPx(Rect{W: 4096, H: 512}); w != 1448 || h != 181 {
+		t.Fatalf("4096x512 stretch size %dx%d, want 1448x181", w, h)
+	}
+	ras := rasterizeIconAxes(doc, sha256.Sum256([]byte(doc)), RGBA{A: 255}, pw, ph)
+	transitions, prev := 0, ras.pix[(ras.w/2)*4+3] >= 128
+	for y := 1; y < ras.h; y++ {
+		on := ras.pix[(y*ras.w+ras.w/2)*4+3] >= 128
+		if on != prev {
+			transitions++
+		}
+		prev = on
+	}
+	if transitions < 136 {
+		t.Errorf("%d stripe transitions, want at least 136 (v0.423.0)", transitions)
+	}
+}
+
+// TestSVGStartTagAttrsAllocs: reading an ordinary root tag (no prefixed
+// attribute) allocates only the result map, as before the first-wins tracking.
+func TestSVGStartTagAttrsAllocs(t *testing.T) {
+	const tag = `svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 12" width="24" height="12">`
+	if n := testing.AllocsPerRun(100, func() { svgStartTagAttrs(tag) }); n > 2 {
+		t.Errorf("%v allocations per parse, want at most 2", n)
+	}
+}
+
+// TestRepeatedUnprefixedAttributeKeepsTheFirst: gfx keeps the FIRST of a
+// repeated attribute, so the toolkit sizes the icon from the same one.
+func TestRepeatedUnprefixedAttributeKeepsTheFirst(t *testing.T) {
+	for _, tc := range []struct {
+		name, doc string
+		w, h      float64
+	}{
+		{"two plain", `<svg viewBox="0 0 24 12" viewBox="0 0 1 1"/>`, 24, 12},
+		{"plain, prefixed, plain", `<svg xmlns:x="u" viewBox="0 0 24 12" x:viewBox="0 0 3 3" viewBox="0 0 1 1"/>`, 24, 12},
+	} {
+		if w, h := svgViewBoxSize(tc.doc); w != tc.w || h != tc.h {
+			t.Errorf("%s: viewBox %g x %g, want %g x %g", tc.name, w, h, tc.w, tc.h)
+		}
+	}
+}
+
+// TestPrefixedViewBoxBesideViewBoxRendersAtTheBox: the root's unprefixed viewBox
+// sizes the icon and the rasteriser agrees (gfx v0.45.0: the unprefixed
+// attribute wins whatever the order), so the raster is the box and is inked, not
+// a 1x1 sized from the foreign attribute. Among several prefixed ones the first
+// wins on both sides.
+func TestPrefixedViewBoxBesideViewBoxRendersAtTheBox(t *testing.T) {
+	for _, tc := range []struct{ name, attrs string }{
+		{"prefixed first", `x:viewBox="0 0 1 1" viewBox="0 0 24 12"`},
+		{"prefixed last", `viewBox="0 0 24 12" x:viewBox="0 0 1 1"`},
+		{"two prefixed, first wins", `x:viewBox="0 0 24 12" y:viewBox="0 0 1 1"`},
+	} {
+		doc := `<svg xmlns="http://www.w3.org/2000/svg" xmlns:x="urn:x" xmlns:y="urn:y" ` + tc.attrs +
+			` preserveAspectRatio="none"><rect width="24" height="12" fill="#000"/></svg>`
+		r := Rect{W: 18, H: 40}
+		pw, ph := iconStretchPx(r)
+		ras := rasterizeIconAxes(doc, sha256.Sum256([]byte(doc)), RGBA{A: 255}, pw, ph)
+		if ras.w != 18 || ras.h != 40 {
+			t.Errorf("%s: raster %dx%d, want the 18x40 box", tc.name, ras.w, ras.h)
+			continue
+		}
+		if ras.pix[(20*ras.w+9)*4+3] == 0 {
+			t.Errorf("%s: the middle of the raster is not inked", tc.name)
+		}
+		p := &counting{Painter: painter.NewPixelPainter(make([]byte, 18*40*4), 18, 40)}
+		SVGIcon(doc)(p, r, RGBA{A: 255})
+		if p.imageW != 18 || p.imageH != 40 {
+			t.Errorf("%s: blit %dx%d, want 18x40", tc.name, p.imageW, p.imageH)
 		}
 	}
 }

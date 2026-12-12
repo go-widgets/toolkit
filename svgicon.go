@@ -183,17 +183,26 @@ func preserveAspectIsNone(v string) bool {
 
 // iconStretchPx is the raster size, width and height, that "none" rasterises
 // at: the box itself, one scale per axis, so the blit is 1:1. The raster is held
-// to maxCoverSide on a side and maxIconPx*maxIconPx pixels (a box past that is
-// shrunk in proportion and the blit enlarges it), whatever the viewBox, so a
-// denormal or elongated viewBox cannot ask for more: the scale is the size over
-// the viewBox, never the other way round.
+// to maxCoverSide on a side and maxIconPx*maxIconPx pixels, whatever the
+// viewBox, so a denormal or elongated viewBox cannot ask for more: the scale is
+// the size over the viewBox, never the other way round. A box past either bound
+// is first shrunk by one factor to the area bound (so the size is continuous in
+// the box, as before), then the long side is held to maxCoverSide and the short
+// side regrows to min(box, maxIconPx^2 / maxCoverSide): the blit stretches each
+// axis to the box anyway, so a long bar keeps its short axis (a 5120x40 bar of
+// 1-unit stripes stays 4096x40; 10000x100 is 4096x64).
 func iconStretchPx(r Rect) (int, int) {
-	w, h := clampPx(float64(r.W), maxCoverSide), clampPx(float64(r.H), maxCoverSide)
-	if a := float64(w) * float64(h); a > maxIconPx*maxIconPx {
-		k := math.Sqrt(maxIconPx * maxIconPx / a)
-		w, h = clampPx(float64(w)*k, maxCoverSide), clampPx(float64(h)*k, maxCoverSide)
+	bw, bh := float64(max(r.W, 1)), float64(max(r.H, 1))
+	const area = maxIconPx * maxIconPx
+	k := min(1, math.Sqrt(area/(bw*bh)))
+	w, h := bw*k, bh*k
+	switch {
+	case w > maxCoverSide:
+		w, h = maxCoverSide, min(bh, area/maxCoverSide)
+	case h > maxCoverSide:
+		w, h = min(bw, area/maxCoverSide), maxCoverSide
 	}
-	return w, h
+	return clampPx(w, maxCoverSide), clampPx(h, maxCoverSide)
 }
 
 // clampPx converts a size to int in [1, hi]: NaN and anything below 1 are 1,
@@ -456,7 +465,7 @@ func svgStartTagAttrs(s string) map[string]string {
 	}
 	s = s[n:]
 	attrs := map[string]string{}
-	var plain map[string]bool // local names given without a prefix
+	var viaPrefix map[string]bool // local names whose value came through a prefix
 	for {
 		s = strings.TrimLeft(s, " \t\r\n/")
 		if s == "" {
@@ -488,18 +497,25 @@ func svgStartTagAttrs(s string) map[string]string {
 		// Attributes are keyed by local name, as the rasteriser reads them. When
 		// one is given both prefixed and unprefixed (x:viewBox and viewBox) the
 		// unprefixed, SVG-namespace one wins, whatever the order; among prefixed
-		// ones the last wins.
+		// ones the FIRST wins, as in gfx's svg package (attr and attrMap).
 		_, local, prefixed := cutLast(name, ':')
 		val := html.UnescapeString(s[1 : 1+end])
 		s = s[1+end+1:]
-		if !prefixed {
-			attrs[local] = val
-			if plain == nil {
-				plain = map[string]bool{}
+		_, seen := attrs[local]
+		switch {
+		case !prefixed:
+			// The first unprefixed one wins too (gfx keeps the first): it
+			// replaces only a value that came through a prefix.
+			if !seen || viaPrefix[local] {
+				attrs[local] = val
+				delete(viaPrefix, local)
 			}
-			plain[local] = true
-		} else if !plain[local] {
+		case !seen:
 			attrs[local] = val
+			if viaPrefix == nil {
+				viaPrefix = map[string]bool{} // only a prefixed attribute pays for it
+			}
+			viaPrefix[local] = true
 		}
 	}
 }
