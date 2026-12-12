@@ -438,6 +438,81 @@ func stripesOfABar(t *testing.T, width int) {
 	}
 }
 
+// TestIconStretchPxIsContinuous: one pixel more or less of the box never makes
+// the raster jump. Sweeps the short side across maxIconPx and the long side
+// across maxCoverSide; neither side nor the area changes by more than 3 % (or
+// 2 px, for the tiny sides) between adjacent box sizes.
+func TestIconStretchPxIsContinuous(t *testing.T) {
+	near := func(a, b int) bool {
+		d := float64(a - b)
+		return math.Abs(d) <= 2 || math.Abs(d) <= 0.03*float64(max(a, b))
+	}
+	check := func(w0, h0, w1, h1 int) {
+		pw0, ph0 := iconStretchPx(Rect{W: w0, H: h0})
+		pw1, ph1 := iconStretchPx(Rect{W: w1, H: h1})
+		if !near(pw0, pw1) || !near(ph0, ph1) || !near(pw0*ph0, pw1*ph1) {
+			t.Errorf("box %dx%d -> %dx%d but %dx%d -> %dx%d", w0, h0, pw0, ph0, w1, h1, pw1, ph1)
+		}
+	}
+	for h := 100; h < 700; h++ { // short side across maxIconPx (4096x200 included)
+		check(4096, h, 4096, h+1)
+		check(h, 4096, h+1, 4096)
+		check(8000, h, 8000, h+1)
+	}
+	for _, short := range []int{40, 64, 100, 500, 513, 2000} { // long side across maxCoverSide
+		for l := 3900; l < 4400; l++ {
+			check(l, short, l+1, short)
+			check(short, l, short, l+1)
+		}
+	}
+}
+
+// TestIconStretchOfAMidBarKeepsItsStripes: a 4096x500 box of 3-unit horizontal
+// stripes (166 transitions at best). v0.423.0 rastered it 1465x178 (136); a bar
+// branch that jumped to 4096x64 left 11.
+func TestIconStretchOfAMidBarKeepsItsStripes(t *testing.T) {
+	var b strings.Builder
+	b.WriteString(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 4096 500" preserveAspectRatio="none">`)
+	for y := 0; y < 500; y += 6 {
+		fmt.Fprintf(&b, `<rect y="%d" width="4096" height="3" fill="#000"/>`, y)
+	}
+	b.WriteString(`</svg>`)
+	doc := b.String()
+	pw, ph := iconStretchPx(Rect{W: 4096, H: 500})
+	if pw != 1465 || ph != 178 {
+		t.Fatalf("stretch size %dx%d, want 1465x178", pw, ph)
+	}
+	// v0.423.0's one factor to the area bound: 4096x200 was 2317x113 (a bar that
+	// kept only 64 rows is the defect).
+	if w, h := iconStretchPx(Rect{W: 4096, H: 200}); w != 2317 || h != 113 {
+		t.Fatalf("4096x200 stretch size %dx%d, want 2317x113", w, h)
+	}
+	if w, h := iconStretchPx(Rect{W: 4096, H: 512}); w != 1448 || h != 181 {
+		t.Fatalf("4096x512 stretch size %dx%d, want 1448x181", w, h)
+	}
+	ras := rasterizeIconAxes(doc, sha256.Sum256([]byte(doc)), RGBA{A: 255}, pw, ph)
+	transitions, prev := 0, ras.pix[(ras.w/2)*4+3] >= 128
+	for y := 1; y < ras.h; y++ {
+		on := ras.pix[(y*ras.w+ras.w/2)*4+3] >= 128
+		if on != prev {
+			transitions++
+		}
+		prev = on
+	}
+	if transitions < 136 {
+		t.Errorf("%d stripe transitions, want at least 136 (v0.423.0)", transitions)
+	}
+}
+
+// TestSVGStartTagAttrsAllocs: reading an ordinary root tag (no prefixed
+// attribute) allocates only the result map, as before the first-wins tracking.
+func TestSVGStartTagAttrsAllocs(t *testing.T) {
+	const tag = `svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 12" width="24" height="12">`
+	if n := testing.AllocsPerRun(100, func() { svgStartTagAttrs(tag) }); n > 2 {
+		t.Errorf("%v allocations per parse, want at most 2", n)
+	}
+}
+
 // TestRepeatedUnprefixedAttributeKeepsTheFirst: gfx keeps the FIRST of a
 // repeated attribute, so the toolkit sizes the icon from the same one.
 func TestRepeatedUnprefixedAttributeKeepsTheFirst(t *testing.T) {
