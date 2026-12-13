@@ -396,3 +396,22 @@ func TestTerminalViewOnEvent(t *testing.T) {
 		t.Fatalf("OnKey got %q, want k", got)
 	}
 }
+
+// A cell damage reported while either cell dimension is still unknown must
+// fall back to the whole view (an empty Rect), never a degenerate cell rect.
+func TestTerminalViewMarkCellFallsBackToWholeViewWhenCellSizeUnknown(t *testing.T) {
+	for _, dim := range [][2]int{{0, 0}, {0, 12}, {8, 0}, {8, 12}} {
+		v := NewTerminalView(4, 3)
+		s := &recSink{}
+		v.SetDamageSink(s)
+		v.cellW, v.cellH = dim[0], dim[1]
+		v.markCell(1, 1)
+		if len(s.got) != 1 {
+			t.Fatalf("cell %v: %d damages, want 1", dim, len(s.got))
+		}
+		whole := dim[0] <= 0 || dim[1] <= 0
+		if whole != (s.got[0] == Rect{}) {
+			t.Fatalf("cell %v: damage %v, whole view want %v", dim, s.got[0], whole)
+		}
+	}
+}
