@@ -5,6 +5,7 @@
 package scenetest_test
 
 import (
+	"fmt"
 	"testing"
 
 	"github.com/go-widgets/painter"
@@ -74,6 +75,41 @@ func TestCodeEditorReportsItsOwnDamage(t *testing.T) {
 		},
 		func() { c.OnEvent(toolkit.Event{Kind: toolkit.EventChar, Code: " "}) },
 		func() { c.SetFocused(false) },
+	})
+}
+
+// The popup reports two changes that move no observable state: a wheel scroll
+// inside a long list (only the scroll window changes), and an explicit
+// Ctrl+Space against a source whose candidates changed while the popup stayed
+// open (same selection, same open flag, different labels). Each is the only
+// MarkDirty on its path, so each is guarded by this oracle alone.
+func TestCodeEditorPopupScrollAndRefreshReportTheirOwnDamage(t *testing.T) {
+	c := toolkit.NewCodeEditor("w")
+	gen := "a"
+	c.CompletionSource = func([]string, int, int) []toolkit.CompletionItem {
+		var out []toolkit.CompletionItem
+		for i := 0; i < 30; i++ {
+			out = append(out, toolkit.CompletionItem{Label: fmt.Sprintf("w%s%02d", gen, i)})
+		}
+		return out
+	}
+	c.SetBounds(Rect{X: 5, Y: 5, W: 200, H: 300})
+	root := newBox(Rect{X: 0, Y: 0, W: 210, H: 310}, grey, c)
+	ctrlSpace := func() {
+		c.OnEvent(toolkit.Event{Kind: toolkit.EventKeyDown, Code: "Space", Ctrl: true})
+	}
+	scenetest.SelfReportOracle(t, root, 210, 310, nil, []func(){
+		func() { c.SetFocused(true) },
+		func() { c.CursorCol().Set(1) },
+		ctrlSpace,
+		func() { c.OnEvent(toolkit.Event{Kind: toolkit.EventScroll, Delta: 3}) },
+		func() { c.OnEvent(toolkit.Event{Kind: toolkit.EventScroll, Delta: 4}) },
+		func() { gen = "b" },
+		ctrlSpace,
+		func() { c.OnEvent(toolkit.Event{Kind: toolkit.EventScroll, Delta: -2}) },
+		func() { gen = "c" },
+		ctrlSpace,
+		func() { c.OnEvent(toolkit.Event{Kind: toolkit.EventKeyDown, Code: "Escape"}) },
 	})
 }
 
