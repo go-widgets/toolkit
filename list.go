@@ -824,8 +824,10 @@ func (l *ListBox) onDragMove(ev Event) {
 	if !l.Reorderable {
 		return
 	}
-	l.dropIndicator = l.rowInsertionIndex(ev.Y)
-	l.MarkDirty()
+	if at := l.rowInsertionIndex(ev.Y); at != l.dropIndicator {
+		l.dropIndicator = at
+		l.MarkDirty()
+	}
 }
 
 // onDragLeave clears dropIndicator while Reorderable; a no-op otherwise.
@@ -833,8 +835,10 @@ func (l *ListBox) onDragLeave() {
 	if !l.Reorderable {
 		return
 	}
-	l.dropIndicator = -1
-	l.MarkDirty()
+	if l.dropIndicator != -1 {
+		l.dropIndicator = -1
+		l.MarkDirty()
+	}
 }
 
 // onDrop implements the reorder-drop half of the DnD lifecycle: while
