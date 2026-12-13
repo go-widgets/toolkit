@@ -506,6 +506,11 @@ func (v *VirtualList[T]) A11y() toolkit.A11yInfo {
 // the viewport, exactly like VirtualList.
 type VirtualGrid[T any] struct {
 	toolkit.Base
+	// Damager reports the grid's own damage to a scene host: a scroll and a model
+	// change repaint the viewport, a replaced item repaints its own cell, and
+	// MarkCellDirty repaints one cell for state the host keeps (selection, hover),
+	// so no manual Invalidate is needed.
+	toolkit.Damager
 
 	// Model is the live backing collection.
 	Model *mvvm.ObservableList[T]
@@ -642,8 +647,53 @@ func (g *VirtualGrid[T]) syncAnchor() {
 // ScrollTo sets the pixel scroll offset, clamped to the valid range, and
 // resyncs the anchor.
 func (g *VirtualGrid[T]) ScrollTo(offset int) {
-	g.ScrollOffset = g.clampOffset(offset)
+	if off := g.clampOffset(offset); off != g.ScrollOffset {
+		g.ScrollOffset = off
+		g.MarkDirty() // every cell moves with the viewport
+	}
 	g.syncAnchor()
+}
+
+// CellRect is the rectangle cell i occupies in the grid's local coordinates
+// (origin at the top-left corner of Bounds()), clipped to the viewport. ok is
+// false for a cell that is not in the model or is scrolled out of view.
+func (g *VirtualGrid[T]) CellRect(i int) (r toolkit.Rect, ok bool) {
+	c := g.cols()
+	if i < 0 || i >= g.modelLen() || c <= 0 || g.CellSize.H <= 0 || g.CellSize.W <= 0 {
+		return toolkit.Rect{}, false
+	}
+	b := g.Bounds()
+	r = toolkit.Rect{
+		X: (i % c) * g.CellSize.W,
+		Y: (i/c)*g.CellSize.H - g.clampOffset(g.ScrollOffset),
+		W: g.CellSize.W,
+		H: g.CellSize.H,
+	}
+	// r.X is never negative: it is a column index times the cell width.
+	if r.Y < 0 {
+		r.H += r.Y
+		r.Y = 0
+	}
+	if r.X+r.W > b.W {
+		r.W = b.W - r.X
+	}
+	if r.Y+r.H > b.H {
+		r.H = b.H - r.Y
+	}
+	if r.W <= 0 || r.H <= 0 {
+		return toolkit.Rect{}, false
+	}
+	return r, true
+}
+
+// MarkCellDirty reports that cell i must be repainted: call it for each cell
+// whose Render output changed because of state the host owns (the selected cell
+// and the hovered cell, before and after a move). Only that cell's rectangle is
+// damaged; a cell outside the viewport reports nothing.
+func (g *VirtualGrid[T]) MarkCellDirty(i int) {
+	if r, ok := g.CellRect(i); ok {
+		g.MarkDirtyRect(r)
+	}
 }
 
 // ScrollBy shifts the pixel scroll offset by delta, clamped.
@@ -694,6 +744,14 @@ func (g *VirtualGrid[T]) onChange(ev mvvm.ListEvent[T]) {
 	if c <= 0 || ch <= 0 {
 		return
 	}
+	if ev.Kind == mvvm.ListReplace {
+		// One item changed and nothing moved, so the offset is not touched: the
+		// stored anchor is only as fresh as the last ScrollTo/SetBounds, and a host
+		// that wrote ScrollOffset or CellSize directly would otherwise see the view
+		// jump while only this cell is reported.
+		g.MarkCellDirty(ev.Index)
+		return
+	}
 	rem := g.clampOffset(g.ScrollOffset) % ch
 	a := g.anchor
 	switch ev.Kind {
@@ -717,6 +775,7 @@ func (g *VirtualGrid[T]) onChange(ev mvvm.ListEvent[T]) {
 	}
 	g.anchor = a
 	g.ScrollOffset = g.clampOffset((a/c)*ch + rem)
+	g.MarkDirty() // cells came, went or moved
 }
 
 // Draw paints only the cells intersecting the viewport, each at its reflowed
@@ -734,7 +793,9 @@ func (g *VirtualGrid[T]) Draw(p painter.Painter, th *toolkit.Theme) {
 		return
 	}
 	off := g.clampOffset(g.ScrollOffset)
-	overflow := g.contentHeight() > r.H
+	// A cell wider than the grid also overflows: clip to Bounds so painting and
+	// CellRect (clipped to the viewport) cover the same pixels.
+	overflow := g.contentHeight() > r.H || cw > r.W
 
 	var clr painter.Clipper
 	canClip := false
