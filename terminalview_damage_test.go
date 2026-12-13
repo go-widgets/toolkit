@@ -38,31 +38,16 @@ func TestTerminalViewCellSizeChangesReport(t *testing.T) {
 	}
 }
 
-// A cell smaller than the glyph box reports the whole view; a cell at least as
-// large reports one cell.
-func TestTerminalViewMarkCellSmallerThanGlyph(t *testing.T) {
+// Draw clips each glyph to its cell, so a cell smaller than the glyph box still
+// reports exactly one cell.
+func TestTerminalViewSmallCellReportsOneCell(t *testing.T) {
 	tv := NewTerminalView(4, 2)
-	tv.SetBounds(Rect{X: 0, Y: 0, W: 100, H: 100})
-	gw, gh := tv.glyphAdvance(), tv.glyphHeight()
-	for _, c := range []struct {
-		name  string
-		w, h  int
-		whole bool
-	}{
-		{"exact", gw, gh, false},
-		{"larger", gw + 2, gh + 2, false},
-		{"narrow", gw - 1, gh, true},
-		{"short", gw, gh - 1, true},
-	} {
-		tv.SetCellSize(c.w, c.h)
-		s := &recSink{}
-		tv.SetDamageSink(s)
-		tv.Put(1, 1, 'W')
-		if len(s.got) != 1 {
-			t.Fatalf("%s: %d reports", c.name, len(s.got))
-		}
-		if whole := s.got[0] == (Rect{}); whole != c.whole {
-			t.Fatalf("%s: report %v, whole view = %v, want %v", c.name, s.got[0], whole, c.whole)
-		}
+	tv.SetCellSize(3, 4)
+	tv.SetBounds(Rect{X: 0, Y: 0, W: 12, H: 8})
+	s := &recSink{}
+	tv.SetDamageSink(s)
+	tv.Put(1, 1, 'W')
+	if want := (Rect{X: 3, Y: 4, W: 3, H: 4}); len(s.got) != 1 || s.got[0] != want {
+		t.Fatalf("reported %v, want [%v]", s.got, want)
 	}
 }

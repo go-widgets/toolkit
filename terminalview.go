@@ -91,12 +91,10 @@ type TerminalView struct {
 // drawn yet) it reports the whole view rather than an empty rectangle, which
 // the sink would read as "whole widget" anyway.
 //
-// Draw does not clip a glyph to its cell. When SetCellSize pins a cell smaller
-// than the font's glyph box, the glyph spills into neighbouring cells that a
-// one-cell rectangle would never repaint, so that case reports the whole view.
+// Draw clips every glyph to its own cell, so one cell's rectangle is the exact
+// damage whatever the font's advance and glyph box are.
 func (t *TerminalView) markCell(col, row int) {
-	// An unknown size (<= 0) is below any glyph box, so one comparison covers both.
-	if t.cellW < t.glyphAdvance() || t.cellH < t.glyphHeight() {
+	if t.cellW <= 0 || t.cellH <= 0 {
 		t.MarkDirty()
 		return
 	}
@@ -367,7 +365,8 @@ func (t *TerminalView) Draw(p painter.Painter, theme *Theme) {
 	}
 	// A glyph larger than its cell must not paint outside the view: the damage
 	// a change reports never reaches beyond the view's own bounds.
-	if clr, ok := p.(painter.Clipper); ok {
+	clr, canClip := p.(painter.Clipper)
+	if canClip {
 		clr.PushClip(painter.Rect{X: r.X, Y: r.Y, W: r.W, H: r.H})
 		defer clr.PopClip()
 	}
@@ -394,7 +393,15 @@ func (t *TerminalView) Draw(p painter.Painter, theme *Theme) {
 				fillRect(p, x, y, t.cellW, t.cellH, bg)
 			}
 			if cell.Rune != 0 && cell.Rune != ' ' {
+				// A glyph never leaves its own cell, whatever the font's
+				// metrics say: the damage of one cell is then exact.
+				if canClip {
+					clr.PushClip(painter.Rect{X: x, Y: y, W: t.cellW, H: t.cellH})
+				}
 				t.drawText(p, x, y, string(cell.Rune), fg)
+				if canClip {
+					clr.PopClip()
+				}
 			}
 		}
 	}

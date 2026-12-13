@@ -189,6 +189,12 @@ func TestTerminalViewDrawBeforeBoundsIsNoOp(t *testing.T) {
 	if pixelAt(buf, w, 0, 0) != (RGBA{R: 0xC8, G: 0xC8, B: 0xC8, A: 0xFF}) {
 		t.Fatal("Draw before SetBounds should paint nothing")
 	}
+	// Bounds known but cell size not: still nothing, not even the background.
+	v.Base.SetBounds(Rect{X: 2, Y: 2, W: 10, H: 10})
+	v.Draw(newP(buf, w), DefaultLight())
+	if pixelAt(buf, w, 5, 5) != (RGBA{R: 0xC8, G: 0xC8, B: 0xC8, A: 0xFF}) {
+		t.Fatal("Draw without a cell size should paint nothing")
+	}
 }
 
 func TestTerminalViewDrawThemeFallbackAndInvert(t *testing.T) {
