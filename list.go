@@ -56,6 +56,7 @@ import (
 type ListBox struct {
 	Base
 	focusState
+	Damager
 	Items []string
 
 	// Sections, when non-empty, switches the ListBox into sectioned mode: its
@@ -153,14 +154,37 @@ type ListBox struct {
 // -1 (no row selected) and RowHeight defaults to 18 (a comfortable
 // 7-px font + 11 px vertical padding).
 func NewListBox(items []string) *ListBox {
-	return &ListBox{
+	l := &ListBox{
 		Items:         items,
-		selectedRow:   mvvm.NewObservable(-1),
-		scrollRow:     mvvm.NewObservable(0),
 		RowHeight:     18,
 		extendTo:      -1,
 		pressedRow:    -1,
 		dropIndicator: -1,
+	}
+	l.initSelected(-1)
+	l.initScroll()
+	return l
+}
+
+// initSelected and initScroll create the two observables and wire them to the
+// damage sink: a Set from anywhere (a click, a key, a binding) repaints the
+// list, the only region either can change.
+func (l *ListBox) initSelected(v int) {
+	l.selectedRow = mvvm.NewObservable(v)
+	l.selectedRow.Subscribe(func(int) { l.MarkDirty() })
+}
+
+func (l *ListBox) initScroll() {
+	l.scrollRow = mvvm.NewObservable(0)
+	l.scrollRow.Subscribe(func(int) { l.MarkDirty() })
+}
+
+// SetFocused records focus and, when it changed, reports the list damaged (the
+// focus ring).
+func (l *ListBox) SetFocused(focused bool) {
+	if l.focused != focused {
+		l.focused = focused
+		l.MarkDirty()
 	}
 }
 
@@ -170,7 +194,7 @@ func NewListBox(items []string) *ListBox {
 // lazy-inits the observable to 0; NewListBox seeds it to -1 (no selection).
 func (l *ListBox) Selected() *mvvm.Observable[int] {
 	if l.selectedRow == nil {
-		l.selectedRow = mvvm.NewObservable(0)
+		l.initSelected(0)
 	}
 	return l.selectedRow
 }
@@ -182,7 +206,7 @@ func (l *ListBox) Selected() *mvvm.Observable[int] {
 // &ListBox{} lazy-inits the observable to 0; NewListBox seeds it to 0 too.
 func (l *ListBox) ScrollRow() *mvvm.Observable[int] {
 	if l.scrollRow == nil {
-		l.scrollRow = mvvm.NewObservable(0)
+		l.initScroll()
 	}
 	return l.scrollRow
 }
@@ -652,6 +676,7 @@ func (l *ListBox) SelectAll() {
 	}
 	l.selected = set
 	l.extendTo = -1
+	l.MarkDirty()
 }
 
 // activateCursor fires the same selection + OnActivate a plain click on the
@@ -800,6 +825,7 @@ func (l *ListBox) onDragMove(ev Event) {
 		return
 	}
 	l.dropIndicator = l.rowInsertionIndex(ev.Y)
+	l.MarkDirty()
 }
 
 // onDragLeave clears dropIndicator while Reorderable; a no-op otherwise.
@@ -808,6 +834,7 @@ func (l *ListBox) onDragLeave() {
 		return
 	}
 	l.dropIndicator = -1
+	l.MarkDirty()
 }
 
 // onDrop implements the reorder-drop half of the DnD lifecycle: while
@@ -825,6 +852,7 @@ func (l *ListBox) onDrop(ev Event) {
 		return
 	}
 	l.dropIndicator = -1
+	l.MarkDirty() // the indicator line goes, and a reorder repaints the rows
 	if !l.AcceptsDrop(ev.Code) {
 		return
 	}
@@ -941,12 +969,14 @@ func (l *ListBox) SetSelection(indices ...int) {
 		set[i] = true
 	}
 	l.selected = set
+	l.MarkDirty()
 }
 
 // ClearSelection empties the selection set. Selected (the
 // anchor/cursor row) is left untouched.
 func (l *ListBox) ClearSelection() {
 	l.selected = nil
+	l.MarkDirty()
 }
 
 // ToggleSelect flips row i's membership in the selection set.
@@ -963,6 +993,7 @@ func (l *ListBox) ToggleSelect(i int) {
 	} else {
 		l.selected[i] = true
 	}
+	l.MarkDirty()
 }
 
 // SelectRange selects the inclusive range of rows between a and b
@@ -984,6 +1015,7 @@ func (l *ListBox) SelectRange(a, b int) {
 		set[i] = true
 	}
 	l.selected = set
+	l.MarkDirty()
 }
 
 // --- Sectioned navigation lists -----------------------------------------
