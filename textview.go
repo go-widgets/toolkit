@@ -584,48 +584,54 @@ func (t *TextView) Draw(p painter.Painter, theme *Theme) {
 		return !t.ShowScrollbars || (cx >= txtR.X && cx < txtR.X+txtR.W &&
 			cy >= r.Y && cy+t.glyphHeight() <= clipR.Y+clipR.H)
 	}
-	if t.HasFocus().Get() {
-		cx := textX + t.CursorCol().Get()*t.glyphAdvance()
-		cy := r.Y + textInset() + (t.CursorLine().Get()-start)*lineH
-		if !t.caretHidden && inView(cx, cy) {
-			fillRect(p, cx, cy-scaled(1), 1, t.glyphHeight()+scaled(2), theme.OnSurface)
-		}
-		// IME composition preview: render the pending string in the
-		// muted SurfaceAlt tone starting at the cursor, so the user
-		// sees dead-key / CJK candidates without them entering the
-		// buffer. Underlined by a 1-px SurfaceAlt strip beneath.
-		if t.composition != "" {
-			pre := t.pre.view(t.composition)
-			_, px := t.drawPreedit(p, theme, cx, cy, pre)
-			if pre.Cursor >= 0 {
-				fillRect(p, px, cy-scaled(1), 1, t.glyphHeight()+scaled(2), theme.OnSurface)
+	// The carets are clipped to the window like the rows are: after a wheel
+	// scroll the cursor line can be off-screen, and an unclipped caret would
+	// paint above or below the view, where damage clamped to the widget rect
+	// never repaints it (#672).
+	withClip(p, clipR, func() {
+		if t.HasFocus().Get() {
+			cx := textX + t.CursorCol().Get()*t.glyphAdvance()
+			cy := r.Y + textInset() + (t.CursorLine().Get()-start)*lineH
+			if !t.caretHidden && inView(cx, cy) {
+				fillRect(p, cx, cy-scaled(1), 1, t.glyphHeight()+scaled(2), theme.OnSurface)
+			}
+			// IME composition preview: render the pending string in the
+			// muted SurfaceAlt tone starting at the cursor, so the user
+			// sees dead-key / CJK candidates without them entering the
+			// buffer. Underlined by a 1-px SurfaceAlt strip beneath.
+			if t.composition != "" {
+				pre := t.pre.view(t.composition)
+				_, px := t.drawPreedit(p, theme, cx, cy, pre)
+				if pre.Cursor >= 0 {
+					fillRect(p, px, cy-scaled(1), 1, t.glyphHeight()+scaled(2), theme.OnSurface)
+				}
 			}
 		}
-	}
-	// Remote co-editor carets + name tags, on top of everything, each in the
-	// co-editor's colour, so a collaborative session shows who is where.
-	for _, d := range t.Decorations {
-		if d.CursorLine < start || d.CursorLine >= len(t.lines) {
-			continue
-		}
-		cx := textX + d.CursorCol*t.glyphAdvance()
-		cy := r.Y + textInset() + (d.CursorLine-start)*lineH
-		if cx < r.X || cx > r.X+r.W || !inView(cx, cy) {
-			continue
-		}
-		// The caret and its tag overhang the glyphs by a few logical pixels, which
-		// scale with the glyphs (as the local caret's do).
-		fillRect(p, cx, cy-scaled(1), scaled(2), t.glyphHeight()+scaled(2), d.Color)
-		if d.Label != "" {
-			tagW := t.textWidth(d.Label) + scaled(4)
-			tagY := cy - t.glyphHeight() - scaled(3)
-			if tagY < r.Y {
-				tagY = cy // flip below the top edge
+		// Remote co-editor carets + name tags, on top of everything, each in the
+		// co-editor's colour, so a collaborative session shows who is where.
+		for _, d := range t.Decorations {
+			if d.CursorLine < start || d.CursorLine >= len(t.lines) {
+				continue
 			}
-			fillRect(p, cx, tagY, tagW, t.glyphHeight()+scaled(2), d.Color)
-			t.drawText(p, cx+scaled(2), tagY+scaled(1), d.Label, tagInk(d.Color))
+			cx := textX + d.CursorCol*t.glyphAdvance()
+			cy := r.Y + textInset() + (d.CursorLine-start)*lineH
+			if cx < r.X || cx > r.X+r.W || !inView(cx, cy) {
+				continue
+			}
+			// The caret and its tag overhang the glyphs by a few logical pixels, which
+			// scale with the glyphs (as the local caret's do).
+			fillRect(p, cx, cy-scaled(1), scaled(2), t.glyphHeight()+scaled(2), d.Color)
+			if d.Label != "" {
+				tagW := t.textWidth(d.Label) + scaled(4)
+				tagY := cy - t.glyphHeight() - scaled(3)
+				if tagY < r.Y {
+					tagY = cy // flip below the top edge
+				}
+				fillRect(p, cx, tagY, tagW, t.glyphHeight()+scaled(2), d.Color)
+				t.drawText(p, cx+scaled(2), tagY+scaled(1), d.Label, tagInk(d.Color))
+			}
 		}
-	}
+	})
 	t.drawAnnotationPanel(p, theme, start, lineH)
 }
 
