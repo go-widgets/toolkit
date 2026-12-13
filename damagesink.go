@@ -76,8 +76,9 @@ func (d *Damager) MarkDirty() {
 	}
 }
 
-// MarkDirtyRect reports that only r, in the widget's own Bounds() coordinates,
-// changed. It is a no-op while the widget is not hosted.
+// MarkDirtyRect reports that only r changed, in the widget's local coordinates
+// (origin at the top-left corner of its Bounds(), not at the parent's: the
+// scene adds the origin back). It is a no-op while the widget is not hosted.
 func (d *Damager) MarkDirtyRect(r Rect) {
 	if d.sink != nil {
 		d.sink.Damage(r)

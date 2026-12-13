@@ -189,6 +189,12 @@ func TestTerminalViewDrawBeforeBoundsIsNoOp(t *testing.T) {
 	if pixelAt(buf, w, 0, 0) != (RGBA{R: 0xC8, G: 0xC8, B: 0xC8, A: 0xFF}) {
 		t.Fatal("Draw before SetBounds should paint nothing")
 	}
+	// Bounds known but cell size not: still nothing, not even the background.
+	v.Base.SetBounds(Rect{X: 2, Y: 2, W: 10, H: 10})
+	v.Draw(newP(buf, w), DefaultLight())
+	if pixelAt(buf, w, 5, 5) != (RGBA{R: 0xC8, G: 0xC8, B: 0xC8, A: 0xFF}) {
+		t.Fatal("Draw without a cell size should paint nothing")
+	}
 }
 
 func TestTerminalViewDrawThemeFallbackAndInvert(t *testing.T) {
@@ -394,5 +400,24 @@ func TestTerminalViewOnEvent(t *testing.T) {
 	v.OnEvent(Event{Kind: EventChar, Code: "k"})
 	if got != "k" {
 		t.Fatalf("OnKey got %q, want k", got)
+	}
+}
+
+// A cell damage reported while either cell dimension is still unknown must
+// fall back to the whole view (an empty Rect), never a degenerate cell rect.
+func TestTerminalViewMarkCellFallsBackToWholeViewWhenCellSizeUnknown(t *testing.T) {
+	for _, dim := range [][2]int{{0, 0}, {0, 12}, {8, 0}, {8, 12}} {
+		v := NewTerminalView(4, 3)
+		s := &recSink{}
+		v.SetDamageSink(s)
+		v.cellW, v.cellH = dim[0], dim[1]
+		v.markCell(1, 1)
+		if len(s.got) != 1 {
+			t.Fatalf("cell %v: %d damages, want 1", dim, len(s.got))
+		}
+		whole := dim[0] <= 0 || dim[1] <= 0
+		if whole != (s.got[0] == Rect{}) {
+			t.Fatalf("cell %v: damage %v, whole view want %v", dim, s.got[0], whole)
+		}
 	}
 }
