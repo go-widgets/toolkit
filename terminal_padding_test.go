@@ -11,6 +11,13 @@ import (
 	"github.com/go-widgets/toolkit/vt"
 )
 
+// The default gap is 8 logical pixels (16 device pixels at dpr 2).
+func TestTerminalDefaultPaddingIsEight(t *testing.T) {
+	if DefaultTerminalPadding != 8 {
+		t.Fatalf("DefaultTerminalPadding = %d, want 8", DefaultTerminalPadding)
+	}
+}
+
 // A Terminal keeps a gap between its frame and its cell grid: the grid is
 // fitted inside it, drawn offset by it, and clicks are measured from it.
 func TestTerminalPaddingScalesWithMetricScale(t *testing.T) {
@@ -19,8 +26,8 @@ func TestTerminalPaddingScalesWithMetricScale(t *testing.T) {
 		SetMetricScale(scale)
 		term := NewTerminal(1, 1, 0)
 		want := scaled(DefaultTerminalPadding)
-		if got := term.padding(); got != want || want < 4 {
-			t.Errorf("scale %v: padding = %d, want %d (>= 4)", scale, got, want)
+		if got := term.padding(); got != want || want < 8 {
+			t.Errorf("scale %v: padding = %d, want %d (>= 8)", scale, got, want)
 		}
 		term.SetPadding(3)
 		if got := term.padding(); got != scaled(3) {
