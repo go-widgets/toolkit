@@ -51,6 +51,11 @@ type Terminal struct {
 	// from the font). Set by SetCellSize.
 	pinW, pinH int
 
+	// padPx is the SetPadding override in logical pixels, in force when padSet.
+	padPx  int
+	padSet bool
+	padDev int // the device-pixel gap the grid was last fitted with
+
 	screen  *vt.Screen
 	offset  *mvvm.Observable[int]
 	bounded bool
@@ -192,6 +197,37 @@ func (t *Terminal) SetFont(f Font) *Base {
 	return &t.Base
 }
 
+// DefaultTerminalPadding is the logical-pixel gap a Terminal leaves between
+// its frame and the cell grid on every side until SetPadding says otherwise.
+const DefaultTerminalPadding = 4
+
+// maxTerminalPadding bounds SetPadding (logical pixels) so the scaled gap
+// cannot overflow the fit arithmetic.
+const maxTerminalPadding = 1024
+
+// SetPadding sets the gap, in logical pixels (scaled like every other metric,
+// by [MetricScale] and the touch density), between the widget's edge and the
+// cell grid, at most 1024; 0 draws the grid flush against the frame and a
+// negative value restores [DefaultTerminalPadding]. Once bounds are
+// established the grid is refitted at once and OnResize told if its size
+// changed, as a resize would. The gap in force is resolved when the grid is
+// fitted (SetBounds, SetFont, SetCellSize, SetPadding), with the cell size,
+// and is capped so that at least one cell still fits.
+func (t *Terminal) SetPadding(px int) {
+	t.padPx, t.padSet = min(max(px, 0), maxTerminalPadding), px >= 0
+	if t.bounded {
+		t.refit()
+	}
+}
+
+// padding is the device-pixel gap between the frame and the grid.
+func (t *Terminal) padding() int {
+	if t.padSet {
+		return scaled(t.padPx)
+	}
+	return scaled(DefaultTerminalPadding)
+}
+
 // CellWidth is the pixel width of one cell (0 before SetBounds).
 func (t *Terminal) CellWidth() int { return t.cellW }
 
@@ -213,7 +249,13 @@ func (t *Terminal) refit() {
 	if t.cellW <= 0 || t.cellH <= 0 {
 		return
 	}
-	cols, rows := max(r.W/t.cellW, 1), max(r.H/t.cellH, 1)
+	// Resolved here, with the cell size, so Draw and posAt use the padding the
+	// grid was fitted with even if the metric scale changed since.
+	// Never more than leaves room for one cell, so the grid is not pushed
+	// outside the box (a cell larger than the box already was).
+	pad := max(min(t.padding(), min(r.W-t.cellW, r.H-t.cellH)/2), 0)
+	t.padDev = pad
+	cols, rows := max((r.W-2*pad)/t.cellW, 1), max((r.H-2*pad)/t.cellH, 1)
 	s := t.Screen()
 	if c, rw := s.Size(); c == cols && rw == rows {
 		return
@@ -322,6 +364,7 @@ func (t *Terminal) Draw(p painter.Painter, theme *Theme) {
 	s := t.Screen()
 	cols, rows := s.Size()
 	first := s.ScrollbackLen() - t.ScrollOffset().Get()
+	pad := t.padDev
 	cx, cy, vis := s.Cursor()
 	vis = vis && t.ScrollOffset().Get() == 0
 	for row := 0; row < rows; row++ {
@@ -335,7 +378,7 @@ func (t *Terminal) Draw(p painter.Painter, theme *Theme) {
 			if vis && col == cx && row == cy {
 				fg, bg = bg, fg
 			}
-			x, y := r.X+col*t.cellW, r.Y+row*t.cellH
+			x, y := r.X+pad+col*t.cellW, r.Y+pad+row*t.cellH
 			if bg != bg0 {
 				fillRect(p, x, y, t.cellW, t.cellH, bg)
 			}
@@ -424,8 +467,9 @@ func (t *Terminal) ClaimsKey(ev Event) bool {
 func (t *Terminal) posAt(x, y int) vt.Pos {
 	s := t.Screen()
 	cols, rows := s.Size()
-	col := min(max(x/max(t.cellW, 1), 0), cols-1)
-	row := min(max(y/max(t.cellH, 1), 0), rows-1)
+	pad := t.padDev
+	col := min(max((x-pad)/max(t.cellW, 1), 0), cols-1)
+	row := min(max((y-pad)/max(t.cellH, 1), 0), rows-1)
 	return vt.Pos{Line: s.ScrollbackLen() - t.ScrollOffset().Get() + row, Col: col}
 }
 
