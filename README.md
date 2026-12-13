@@ -443,6 +443,17 @@ Rules: every call comes from the UI thread (the one that renders); embed ONE
 reporting widget forwards `SetDamageSink`/`DamageSink`); a change of z-order
 between siblings is not damaged automatically yet. Design: go-widgets/toolkit#662.
 
+A composite that holds several sub-widgets which report on their own (a widget
+made of an `Entry` and a `Button`, say) is itself the node the scene knows, so
+it must give EACH sub-widget its own sink, an adapter that forwards `Damage(r)`
+to the composite's `MarkDirtyRect` after moving `r` into the composite's
+coordinates (add the sub-widget's offset). Handing the scene's sink to every
+sub-widget would report their rectangles in the wrong coordinate space.
+
+`SetDamageSink` normalises only a typed nil POINTER (`(*T)(nil)` wrapped in the
+interface) to "no sink". A nil map, slice, func or channel wrapped in a sink
+type is not detected: such a sink is the implementer's to keep valid.
+
 ## Architecture
 
 ```text
