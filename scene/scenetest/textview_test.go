@@ -79,6 +79,33 @@ func TestTextViewReportsItsOwnDamage(t *testing.T) {
 	})
 }
 
+// The entry points an input method or a program uses (not the key and char
+// events) report their own damage too, the open annotation panel included.
+func TestTextViewInputPathsReportTheirOwnDamage(t *testing.T) {
+	v := toolkit.NewTextView("alpha\nbeta\ngamma")
+	v.SetBounds(Rect{X: 5, Y: 5, W: 300, H: 90})
+	root := newBox(Rect{X: 0, Y: 0, W: 310, H: 100}, grey, v)
+	scenetest.SelfReportOracle(t, root, 310, 100, nil, []func(){
+		func() { v.SetFocused(true) },
+		func() { v.ReplaceInput(-1, -1, "ab") },
+		func() { v.SetMarkedInput("ni", 0, 2, -1, -1) },
+		func() { v.SetMarkedInput("nih", 0, 3, -1, -1) },
+		func() { v.UnmarkInput() },
+		func() { v.ReplaceInput(0, 2, "") },
+		func() { v.Undo() },
+		func() { v.Redo() },
+		func() { v.ReplaceText("fresh\ntext") },
+		func() { v.SetHistory(toolkit.TextHistory{}) },
+		func() { v.ClearHistory() },
+		func() { v.EnableAnnotations(true) },
+		func() { v.OpenAnnotation(1) },
+		func() { v.ReplaceInput(-1, -1, "xyzxyz") },
+		func() { v.ReplaceInput(-1, -1, "\n") },
+		func() { v.CloseAnnotation() },
+		func() { v.SetFocused(false) },
+	})
+}
+
 // Moving the caret of a focused TextView and repainting adds no allocation of
 // its own once warm.
 func TestTextViewCaretMoveAndRenderZeroAlloc(t *testing.T) {

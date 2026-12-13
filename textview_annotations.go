@@ -547,6 +547,7 @@ func (t *TextView) annType(s string) {
 		t.ann.draft = SanitizeAnnotation(t.ann.draft + s)
 	}
 	t.refreshPreferredHeight()
+	t.MarkDirty() // the panel draws the draft, whichever path typed it
 }
 
 // annGutterPress opens the panel when the press landed in the annotation
