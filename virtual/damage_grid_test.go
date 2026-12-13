@@ -101,6 +101,33 @@ func TestVirtualGridCellRect(t *testing.T) {
 	}
 }
 
+// A grid with no room or no cell size has no cell rectangles, and asking for
+// one neither panics nor reports.
+func TestVirtualGridCellRectDegenerateGrids(t *testing.T) {
+	g, _, s := damageGrid()
+	g.SetBounds(toolkit.Rect{W: 0, H: 50})
+	if r, ok := g.CellRect(0); ok {
+		t.Errorf("zero width: CellRect(0) = %v, true", r)
+	}
+	g.SetBounds(toolkit.Rect{W: 80, H: 50})
+	g.CellSize.H = 0
+	if r, ok := g.CellRect(0); ok {
+		t.Errorf("zero cell height: CellRect(0) = %v, true", r)
+	}
+	g.CellSize = toolkit.Size{W: 0, H: 20}
+	if r, ok := g.CellRect(0); ok {
+		t.Errorf("zero cell width: CellRect(0) = %v, true", r)
+	}
+	g.CellSize = toolkit.Size{W: 20, H: -20}
+	if r, ok := g.CellRect(0); ok {
+		t.Errorf("negative cell height: CellRect(0) = %v, true", r)
+	}
+	g.MarkCellDirty(0)
+	if len(s.got) != 0 {
+		t.Fatalf("reported %v", s.got)
+	}
+}
+
 func TestVirtualGridMarkCellDirtyOutOfViewReportsNothing(t *testing.T) {
 	g, _, s := damageGrid()
 	g.MarkCellDirty(-1)
