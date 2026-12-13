@@ -669,10 +669,7 @@ func (g *VirtualGrid[T]) CellRect(i int) (r toolkit.Rect, ok bool) {
 		W: g.CellSize.W,
 		H: g.CellSize.H,
 	}
-	if r.X < 0 {
-		r.W += r.X
-		r.X = 0
-	}
+	// r.X is never negative: it is a column index times the cell width.
 	if r.Y < 0 {
 		r.H += r.Y
 		r.Y = 0
@@ -747,6 +744,14 @@ func (g *VirtualGrid[T]) onChange(ev mvvm.ListEvent[T]) {
 	if c <= 0 || ch <= 0 {
 		return
 	}
+	if ev.Kind == mvvm.ListReplace {
+		// One item changed and nothing moved, so the offset is not touched: the
+		// stored anchor is only as fresh as the last ScrollTo/SetBounds, and a host
+		// that wrote ScrollOffset or CellSize directly would otherwise see the view
+		// jump while only this cell is reported.
+		g.MarkCellDirty(ev.Index)
+		return
+	}
 	rem := g.clampOffset(g.ScrollOffset) % ch
 	a := g.anchor
 	switch ev.Kind {
@@ -770,10 +775,6 @@ func (g *VirtualGrid[T]) onChange(ev mvvm.ListEvent[T]) {
 	}
 	g.anchor = a
 	g.ScrollOffset = g.clampOffset((a/c)*ch + rem)
-	if ev.Kind == mvvm.ListReplace {
-		g.MarkCellDirty(ev.Index) // one item changed, nothing moved
-		return
-	}
 	g.MarkDirty() // cells came, went or moved
 }
 
@@ -792,7 +793,9 @@ func (g *VirtualGrid[T]) Draw(p painter.Painter, th *toolkit.Theme) {
 		return
 	}
 	off := g.clampOffset(g.ScrollOffset)
-	overflow := g.contentHeight() > r.H
+	// A cell wider than the grid also overflows: clip to Bounds so painting and
+	// CellRect (clipped to the viewport) cover the same pixels.
+	overflow := g.contentHeight() > r.H || cw > r.W
 
 	var clr painter.Clipper
 	canClip := false

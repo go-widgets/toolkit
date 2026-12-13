@@ -141,3 +141,30 @@ func TestVirtualGridMarkCellDirtyOutOfViewReportsNothing(t *testing.T) {
 		t.Fatalf("a visible cell reported %v", s.got)
 	}
 }
+
+// A grid narrower than one cell lays out one column; CellRect clips the cell to
+// the grid width, which Draw clips to as well.
+func TestVirtualGridCellRectNarrowerThanOneCell(t *testing.T) {
+	g, _, _ := damageGrid()
+	g.SetBounds(toolkit.Rect{X: 10, Y: 10, W: 12, H: 50})
+	want := toolkit.Rect{X: 0, Y: 20, W: 12, H: 20}
+	if r, ok := g.CellRect(1); !ok || r != want {
+		t.Fatalf("CellRect(1) = %v, %v; want %v, true", r, ok, want)
+	}
+}
+
+// Replacing an item reports its cell and leaves the scroll offset exactly as the
+// host set it, even when the stored anchor is stale.
+func TestVirtualGridReplaceLeavesOffsetAlone(t *testing.T) {
+	g, m, s := damageGrid()
+	g.ScrollOffset = 70 // a direct write: the anchor still says row 0
+	g.MarkDirty()
+	s.got = nil
+	m.Set(30, 9)
+	if g.ScrollOffset != 70 {
+		t.Fatalf("Set moved ScrollOffset to %d, want 70", g.ScrollOffset)
+	}
+	if len(s.got) != 0 { // item 30 is row 7: out of view at offset 70
+		t.Fatalf("Set reported %v", s.got)
+	}
+}

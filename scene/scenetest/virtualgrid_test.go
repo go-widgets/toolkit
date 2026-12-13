@@ -174,3 +174,59 @@ func TestVirtualGridScrollRenderZeroAlloc(t *testing.T) {
 		t.Fatalf("an unchanged VirtualGrid allocated %.1f objs/op per frame, want 0", idle)
 	}
 }
+
+func newBigGrid(cell toolkit.Size, b Rect, n int) (*virtual.VirtualGrid[int], *mvvm.ObservableList[int]) {
+	items := make([]int, n)
+	for i := range items {
+		items[i] = i
+	}
+	m := mvvm.NewObservableList(items...)
+	g := virtual.NewVirtualGrid(m, cell,
+		func(p painter.Painter, _ *toolkit.Theme, r toolkit.Rect, i int, item int) {
+			p.FillRect(r, toolkit.RGB(uint8(40+item*7%200), uint8(i*29%255), 90))
+		})
+	g.SetBounds(b)
+	return g, m
+}
+
+// A host that writes the public ScrollOffset (then MarkDirty) leaves the stored
+// anchor stale; replacing an item must not make the view jump while reporting
+// one cell.
+func TestVirtualGridReplaceAfterDirectScrollOffsetWrite(t *testing.T) {
+	g, m := newBigGrid(toolkit.Size{W: 20, H: 20}, Rect{X: 5, Y: 5, W: 80, H: 50}, 60)
+	root := newBox(Rect{X: 0, Y: 0, W: 100, H: 80}, grey, g)
+	scenetest.SelfReportOracle(t, root, 100, 80, nil, []func(){
+		func() { g.ScrollOffset = 120; g.MarkDirty() },
+		func() { m.Set(30, 500) },
+	})
+}
+
+// Same through CellSize: the anchor was computed for the old cell height.
+func TestVirtualGridReplaceAfterDirectCellSizeWrite(t *testing.T) {
+	g, m := newBigGrid(toolkit.Size{W: 20, H: 20}, Rect{X: 5, Y: 5, W: 80, H: 50}, 60)
+	root := newBox(Rect{X: 0, Y: 0, W: 100, H: 80}, grey, g)
+	scenetest.SelfReportOracle(t, root, 100, 80, nil, []func(){
+		func() { g.ScrollTo(100) },
+		func() { g.CellSize = toolkit.Size{W: 40, H: 40}; g.MarkDirty() },
+		func() { m.Set(10, 501) },
+	})
+}
+
+// A grid narrower than one cell clips its painting to Bounds, so MarkCellDirty
+// covers every painted pixel.
+func TestVirtualGridNarrowerThanOneCell(t *testing.T) {
+	sel := -1
+	g := virtual.NewVirtualGrid(mvvm.NewObservableList(1, 2), toolkit.Size{W: 40, H: 20},
+		func(p painter.Painter, _ *toolkit.Theme, r toolkit.Rect, i int, _ int) {
+			p.FillRect(r, toolkit.RGB(uint8(40+i*60), 90, 90))
+			if i == sel {
+				p.FillRect(toolkit.Rect{X: r.X + 30, Y: r.Y + 2, W: 8, H: 8}, toolkit.RGB(240, 240, 60))
+			}
+		})
+	g.SetBounds(Rect{X: 10, Y: 10, W: 25, H: 50})
+	root := newBox(Rect{X: 0, Y: 0, W: 100, H: 80}, grey, g)
+	scenetest.SelfReportOracle(t, root, 100, 80, nil, []func(){
+		func() { sel = 0; g.MarkCellDirty(0) },
+		func() { sel = 1; g.MarkCellDirty(0); g.MarkCellDirty(1) },
+	})
+}
