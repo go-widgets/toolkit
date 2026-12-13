@@ -5,6 +5,7 @@
 package toolkit
 
 import (
+	"math"
 	"testing"
 
 	"github.com/go-widgets/toolkit/vt"
@@ -74,12 +75,16 @@ func TestTerminalSetPaddingZeroIsFlushAndHugeIsBounded(t *testing.T) {
 	if c, r := term.Screen().Size(); c != 10 || r != 4 {
 		t.Errorf("flush = %d x %d, want 10 x 4", c, r)
 	}
-	term.SetPadding(1 << 40)
+	term.SetPadding(math.MaxInt)
 	if got := term.padding(); got != maxTerminalPadding {
 		t.Errorf("huge padding = %d, want the bound %d", got, maxTerminalPadding)
 	}
-	if c, r := term.Screen().Size(); c != 1 || r != 1 {
-		t.Errorf("no room = %d x %d, want 1 x 1", c, r)
+	if c, r := term.Screen().Size(); c*cw+2*term.padDev > 10*cw || r*ch+2*term.padDev > 4*ch {
+		t.Errorf("grid %d x %d with gap %d spills out of the widget", c, r, term.padDev)
+	}
+	// The gap never pushes the grid outside the widget.
+	if term.padDev < 0 || term.padDev > 3*ch/2 {
+		t.Errorf("padDev = %d, want within [0, %d]", term.padDev, 3*ch/2)
 	}
 }
 

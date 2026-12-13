@@ -210,8 +210,9 @@ const maxTerminalPadding = 1024
 // cell grid, at most 1024; 0 draws the grid flush against the frame and a
 // negative value restores [DefaultTerminalPadding]. Once bounds are
 // established the grid is refitted at once and OnResize told if its size
-// changed, as a resize would. The gap in force is resolved at SetBounds, with
-// the cell size.
+// changed, as a resize would. The gap in force is resolved when the grid is
+// fitted (SetBounds, SetFont, SetCellSize, SetPadding), with the cell size,
+// and is capped so that at least one cell still fits.
 func (t *Terminal) SetPadding(px int) {
 	t.padPx, t.padSet = min(max(px, 0), maxTerminalPadding), px >= 0
 	if t.bounded {
@@ -250,7 +251,9 @@ func (t *Terminal) refit() {
 	}
 	// Resolved here, with the cell size, so Draw and posAt use the padding the
 	// grid was fitted with even if the metric scale changed since.
-	pad := t.padding()
+	// Never more than leaves room for one cell, so the grid is not pushed
+	// outside the box (a cell larger than the box already was).
+	pad := max(min(t.padding(), min(r.W-t.cellW, r.H-t.cellH)/2), 0)
 	t.padDev = pad
 	cols, rows := max((r.W-2*pad)/t.cellW, 1), max((r.H-2*pad)/t.cellH, 1)
 	s := t.Screen()
