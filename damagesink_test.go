@@ -68,7 +68,14 @@ func TestOffsetSink(t *testing.T) {
 	sub.SetBounds(Rect{X: 30, Y: 35, W: 20, H: 10})
 	o := OffsetSink{Parent: host, Child: sub}
 
-	o.Damage(Rect{W: 1, H: 1}) // parent not hosted: dropped, no panic
+	func() { // parent not hosted: dropped, no panic
+		defer func() {
+			if r := recover(); r != nil {
+				t.Fatalf("an unhosted parent panicked: %v", r)
+			}
+		}()
+		o.Damage(Rect{W: 1, H: 1})
+	}()
 
 	s := &recSink{}
 	host.SetDamageSink(s)
