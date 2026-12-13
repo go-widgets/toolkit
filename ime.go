@@ -269,6 +269,7 @@ func FocusedComposition(root Widget) (c Composer, rect Rect, ok bool) {
 
 // SetPreedit implements [Composer].
 func (e *Entry) SetPreedit(p Preedit) {
+	defer e.MarkDirty() // the preview is drawn at the caret
 	if e.Disabled().Get() || e.Mask != 0 {
 		e.composition, e.pre = "", preeditMeta{}
 		return
@@ -286,13 +287,17 @@ func (e *Entry) Preedit() Preedit { return e.pre.view(e.composition) }
 func (e *Entry) CommitText(text string) {
 	text, _ = boundedText(text, MaxCommitRunes, false)
 	e.composition, e.pre = "", preeditMeta{}
+	e.MarkDirty()
 	if text != "" {
 		e.OnEvent(Event{Kind: EventChar, Code: text})
 	}
 }
 
 // CancelPreedit implements [Composer].
-func (e *Entry) CancelPreedit() { e.composition, e.pre = "", preeditMeta{} }
+func (e *Entry) CancelPreedit() {
+	e.composition, e.pre = "", preeditMeta{}
+	e.MarkDirty()
+}
 
 // CompositionRect implements [Composer].
 func (e *Entry) CompositionRect() Rect {
