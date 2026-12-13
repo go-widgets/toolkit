@@ -105,6 +105,7 @@ const (
 func (c *CodeEditor) CompletionOpen() *mvvm.Observable[bool] {
 	if c.compOpen == nil {
 		c.compOpen = mvvm.NewObservable(false)
+		c.compOpen.Subscribe(func(bool) { c.MarkDirty() }) // the popup appears or goes
 	}
 	return c.compOpen
 }
@@ -116,6 +117,7 @@ func (c *CodeEditor) CompletionOpen() *mvvm.Observable[bool] {
 func (c *CodeEditor) CompletionSelection() *mvvm.Observable[int] {
 	if c.compSel == nil {
 		c.compSel = mvvm.NewObservable(0)
+		c.compSel.Subscribe(func(int) { c.MarkDirty() }) // the highlighted row moves
 	}
 	return c.compSel
 }
@@ -218,6 +220,7 @@ func (c *CodeEditor) openOrRefreshCompletion() {
 	c.compWordStart = start
 	c.CompletionOpen().Set(true)
 	c.clampCompSel()
+	c.MarkDirty() // the candidates may differ while the popup stays open
 }
 
 // closeCompletion hides the popup and clears its derived state. Safe to call
@@ -301,6 +304,7 @@ func (c *CodeEditor) moveCompSel(delta int) {
 func (c *CodeEditor) scrollCompletion(delta int) {
 	c.compScroll += delta
 	c.compScroll = c.clampedCompScroll()
+	c.MarkDirty()
 }
 
 // acceptCompletion inserts the selected item — replacing the current word

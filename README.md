@@ -446,6 +446,11 @@ calling `Scene.Invalidate`:
   only the two caret cells (the whole view when a `RowBackground` is set).
 - **`virtual.VirtualList`** now reports its own damage: wheel and programmatic
   scrolling, and every change to its model. `VirtualGrid` does not yet.
+- **`CodeEditor`** reports the rest of its own damage: match highlights, the
+  current-match band and the completion popup (open, close, selection, scroll,
+  refresh). A caret move repaints the whole view, since the current-line band
+  moves. Keep the popup inside the editor bounds: an overlay drawn outside them
+  is not damaged outside them.
 
 Rules: every call comes from the UI thread (the one that renders); embed ONE
 `Damager` per widget, at the shallowest depth (a wrapper around another
