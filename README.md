@@ -439,6 +439,8 @@ calling `Scene.Invalidate`:
 - **`scene/scenetest.SelfReportOracle`**: a test helper that replays a script of
   model changes without ever calling `Invalidate` and fails when the
   incrementally repainted framebuffer differs from a full `Draw`.
+- **`ListBox`** now reports its own damage: selection, scroll, focus and the
+  drag-and-drop indicator repaint without a caller-side `Invalidate`.
 
 Rules: every call comes from the UI thread (the one that renders); embed ONE
 `Damager` per widget, at the shallowest depth (a wrapper around another
