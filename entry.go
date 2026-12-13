@@ -26,6 +26,7 @@ import (
 type Entry struct {
 	Base
 	focusState
+	Damager
 	OnSubmit func(text string)
 
 	// Placeholder is shown in the muted tone when the text is empty and no IME
@@ -84,8 +85,25 @@ func (e *Entry) HitRect() Rect { return touchHitRect(e.Bounds()) }
 func NewEntry(initial string) *Entry {
 	r := []rune(initial)
 	e := &Entry{cursor: len(r)}
-	e.text = mvvm.NewObservable(initial)
+	e.initText(initial)
 	return e
+}
+
+// initText creates the text observable and wires it to the damage sink: a Set
+// from anywhere (a binding, SetText, an edit) repaints the field, which is the
+// only region the text can change.
+func (e *Entry) initText(initial string) {
+	e.text = mvvm.NewObservable(initial)
+	e.text.Subscribe(func(string) { e.MarkDirty() })
+}
+
+// SetFocused records focus and, when it changed, reports the field damaged (the
+// border colour, the caret and the ring change).
+func (e *Entry) SetFocused(focused bool) {
+	if e.focused != focused {
+		e.focused = focused
+		e.MarkDirty()
+	}
 }
 
 // Text is the entry's committed contents as a shared [mvvm.Observable]: a host
@@ -94,7 +112,7 @@ func NewEntry(initial string) *Entry {
 // change callback. Lazily created so a bare &Entry{} works.
 func (e *Entry) Text() *mvvm.Observable[string] {
 	if e.text == nil {
-		e.text = mvvm.NewObservable("")
+		e.initText("")
 	}
 	return e.text
 }
@@ -108,6 +126,7 @@ func (e *Entry) Text() *mvvm.Observable[string] {
 func (e *Entry) SetText(s string) {
 	e.cursor = len([]rune(s))
 	e.Text().Set(s)
+	e.MarkDirty() // the caret moved even when the text did not change
 }
 
 // Value returns the entry's current text. It is the accessor
@@ -263,6 +282,14 @@ func (b *Base) caretIndexAt(shown string, localX int) int {
 // OnEvent handles focus, keyboard navigation, character insertion +
 // delete.
 func (e *Entry) OnEvent(ev Event) {
+	focused, cursor, comp := e.focused, e.cursor, e.composition
+	e.onEvent(ev)
+	if e.focused != focused || e.cursor != cursor || e.composition != comp {
+		e.MarkDirty() // a text change reports itself through the Text() observable
+	}
+}
+
+func (e *Entry) onEvent(ev Event) {
 	// A Disabled entry ignores typing, IME, paste, cut, delete and submit, and the
 	// click that would focus it. Caret keys and copy stay, as in a native
 	// disabled field.

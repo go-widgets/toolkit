@@ -434,6 +434,8 @@ calling `Scene.Invalidate`:
   a widget inside a scrolled `ScrollView` lands where it is painted.
   `Scene.Invalidate` for a widget in a scrolled view now damages the painted
   position as well.
+- **`Entry`** reports its own damage: typing, caret keys, focus, `SetText`, a
+  bound `Text()` and an IME preedit repaint the field with no `Invalidate`.
 - **`scene/scenetest.SelfReportOracle`**: a test helper that replays a script of
   model changes without ever calling `Invalidate` and fails when the
   incrementally repainted framebuffer differs from a full `Draw`.
