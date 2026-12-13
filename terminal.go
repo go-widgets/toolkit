@@ -54,6 +54,7 @@ type Terminal struct {
 	// padPx is the SetPadding override in logical pixels, in force when padSet.
 	padPx  int
 	padSet bool
+	padDev int // the device-pixel gap the grid was last fitted with
 
 	screen  *vt.Screen
 	offset  *mvvm.Observable[int]
@@ -200,13 +201,19 @@ func (t *Terminal) SetFont(f Font) *Base {
 // its frame and the cell grid on every side until SetPadding says otherwise.
 const DefaultTerminalPadding = 4
 
-// SetPadding sets the gap, in logical pixels (scaled with [MetricScale] like
-// every other metric), between the widget's edge and the cell grid; a
+// maxTerminalPadding bounds SetPadding (logical pixels) so the scaled gap
+// cannot overflow the fit arithmetic.
+const maxTerminalPadding = 1024
+
+// SetPadding sets the gap, in logical pixels (scaled like every other metric,
+// by [MetricScale] and the touch density), between the widget's edge and the
+// cell grid, at most 1024; 0 draws the grid flush against the frame and a
 // negative value restores [DefaultTerminalPadding]. Once bounds are
 // established the grid is refitted at once and OnResize told if its size
-// changed, as a resize would.
+// changed, as a resize would. The gap in force is resolved at SetBounds, with
+// the cell size.
 func (t *Terminal) SetPadding(px int) {
-	t.padPx, t.padSet = max(px, 0), px >= 0
+	t.padPx, t.padSet = min(max(px, 0), maxTerminalPadding), px >= 0
 	if t.bounded {
 		t.refit()
 	}
@@ -241,7 +248,10 @@ func (t *Terminal) refit() {
 	if t.cellW <= 0 || t.cellH <= 0 {
 		return
 	}
+	// Resolved here, with the cell size, so Draw and posAt use the padding the
+	// grid was fitted with even if the metric scale changed since.
 	pad := t.padding()
+	t.padDev = pad
 	cols, rows := max((r.W-2*pad)/t.cellW, 1), max((r.H-2*pad)/t.cellH, 1)
 	s := t.Screen()
 	if c, rw := s.Size(); c == cols && rw == rows {
@@ -351,7 +361,7 @@ func (t *Terminal) Draw(p painter.Painter, theme *Theme) {
 	s := t.Screen()
 	cols, rows := s.Size()
 	first := s.ScrollbackLen() - t.ScrollOffset().Get()
-	pad := t.padding()
+	pad := t.padDev
 	cx, cy, vis := s.Cursor()
 	vis = vis && t.ScrollOffset().Get() == 0
 	for row := 0; row < rows; row++ {
@@ -454,7 +464,7 @@ func (t *Terminal) ClaimsKey(ev Event) bool {
 func (t *Terminal) posAt(x, y int) vt.Pos {
 	s := t.Screen()
 	cols, rows := s.Size()
-	pad := t.padding()
+	pad := t.padDev
 	col := min(max((x-pad)/max(t.cellW, 1), 0), cols-1)
 	row := min(max((y-pad)/max(t.cellH, 1), 0), rows-1)
 	return vt.Pos{Line: s.ScrollbackLen() - t.ScrollOffset().Get() + row, Col: col}

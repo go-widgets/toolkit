@@ -66,6 +66,40 @@ func TestTerminalSetPaddingRefitsAndFiresOnResize(t *testing.T) {
 	}
 }
 
+func TestTerminalSetPaddingZeroIsFlushAndHugeIsBounded(t *testing.T) {
+	term := NewTerminal(1, 1, 0)
+	cw, ch := GlyphAdvance(), GlyphHeight()
+	term.SetPadding(0)
+	term.SetBounds(Rect{W: 10 * cw, H: 4 * ch})
+	if c, r := term.Screen().Size(); c != 10 || r != 4 {
+		t.Errorf("flush = %d x %d, want 10 x 4", c, r)
+	}
+	term.SetPadding(1 << 40)
+	if got := term.padding(); got != maxTerminalPadding {
+		t.Errorf("huge padding = %d, want the bound %d", got, maxTerminalPadding)
+	}
+	if c, r := term.Screen().Size(); c != 1 || r != 1 {
+		t.Errorf("no room = %d x %d, want 1 x 1", c, r)
+	}
+}
+
+// The gap the grid was fitted with is the one it is drawn and hit-tested
+// with, until the next SetBounds, even if the metric scale changed.
+func TestTerminalPaddingStaysWithTheFitAcrossAScaleChange(t *testing.T) {
+	defer SetMetricScale(1)
+	term := NewTerminal(1, 1, 0)
+	cw, ch := GlyphAdvance(), GlyphHeight()
+	fitted := term.padding()
+	term.SetBounds(Rect{W: 4*cw + 2*fitted, H: 2*ch + 2*fitted})
+	SetMetricScale(3)
+	if got := term.posAt(fitted, fitted); got != (vt.Pos{}) {
+		t.Errorf("posAt at the fitted origin = %+v", got)
+	}
+	if got := term.posAt(fitted+cw, fitted); got.Col != 1 {
+		t.Errorf("posAt one cell right = %+v, want col 1", got)
+	}
+}
+
 func TestTerminalPaddingOffsetsDrawing(t *testing.T) {
 	term := NewTerminal(1, 1, 0)
 	pad, cw, ch := term.padding(), GlyphAdvance(), GlyphHeight()

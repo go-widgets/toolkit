@@ -15,6 +15,7 @@ import (
 func fullTerminal(tb testing.TB) (*Terminal, Rect) {
 	tb.Helper()
 	t := NewTerminal(80, 24, 0)
+	t.SetPadding(0) // an exact 80 x 24 grid, the #548 reference frame
 	r := Rect{W: 80 * GlyphAdvance(), H: 24 * GlyphHeight()}
 	t.SetBounds(r)
 	var b strings.Builder
