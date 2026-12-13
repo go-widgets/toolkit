@@ -445,10 +445,12 @@ between siblings is not damaged automatically yet. Design: go-widgets/toolkit#66
 
 A composite that holds several sub-widgets which report on their own (a widget
 made of an `Entry` and a `Button`, say) is itself the node the scene knows, so
-it must give EACH sub-widget its own sink, an adapter that forwards `Damage(r)`
-to the composite's `MarkDirtyRect` after moving `r` into the composite's
-coordinates (add the sub-widget's offset). Handing the scene's sink to every
-sub-widget would report their rectangles in the wrong coordinate space.
+it must give EACH sub-widget its own sink: `sub.SetDamageSink(toolkit.OffsetSink{Parent: c, Child: sub})`
+moves the sub-widget's report into the composite's coordinates and turns the
+zero Rect ("the whole sub-widget") into the sub-widget's full rectangle first
+(a bare offset would turn it into a size-less rectangle that the scene drops).
+Handing the scene's sink to every sub-widget would report their rectangles in
+the wrong coordinate space.
 
 `SetDamageSink` normalises only a typed nil POINTER (`(*T)(nil)` wrapped in the
 interface) to "no sink". A nil map, slice, func or channel wrapped in a sink

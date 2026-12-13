@@ -83,3 +83,40 @@ func (d *Damager) MarkDirtyRect(r Rect) {
 		d.sink.Damage(r)
 	}
 }
+
+// OffsetSink is the sink a composite hands to ONE of its self-reporting
+// sub-widgets. It moves the sub-widget's report into the composite's own
+// coordinates (adding the offset of Child.Bounds() from Parent.Bounds()) and
+// forwards it to whatever sink is attached to Parent at that moment, so it
+// stays valid when the scene attaches or detaches the composite.
+//
+// The zero Rect ("the whole sub-widget") is turned into the sub-widget's full
+// rectangle BEFORE the offset is added: offset on its own would turn it into a
+// non-zero origin with no size, which a scene drops. A sub-widget with no size
+// yet reports the whole composite.
+type OffsetSink struct {
+	Parent interface {
+		DamageReporter
+		Bounds() Rect
+	}
+	Child interface{ Bounds() Rect }
+}
+
+// Damage implements [DamageSink].
+func (o OffsetSink) Damage(r Rect) {
+	dst := o.Parent.DamageSink()
+	if dst == nil {
+		return
+	}
+	pb, cb := o.Parent.Bounds(), o.Child.Bounds()
+	if r == (Rect{}) {
+		r = Rect{W: cb.W, H: cb.H}
+		if r.W <= 0 || r.H <= 0 {
+			dst.Damage(Rect{})
+			return
+		}
+	}
+	r.X += cb.X - pb.X
+	r.Y += cb.Y - pb.Y
+	dst.Damage(r)
+}

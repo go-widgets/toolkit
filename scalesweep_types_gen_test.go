@@ -214,6 +214,7 @@ var sweepTypes = []struct {
 	{"Notebook", func() any { return NewNotebook() }},
 	{"NotebookTab", func() any { return new(NotebookTab) }},
 	{"Notification", func() any { return NewNotification("") }},
+	{"OffsetSink", func() any { return new(OffsetSink) }},
 	{"Overlay", func() any { return NewOverlay(zero[Widget]()) }},
 	{"Padding", func() any { return NewPadding(zero[Widget](), 0) }},
 	{"PageStrip", func() any { return NewPageStrip(0) }},

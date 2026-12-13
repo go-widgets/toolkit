@@ -56,3 +56,33 @@ func TestDamagerTypedNilSinkIsNil(t *testing.T) {
 	d.MarkDirty() // would nil-dereference if the typed nil had been kept
 	d.MarkDirtyRect(Rect{X: 1, Y: 1, W: 1, H: 1})
 }
+
+type offsetHost struct {
+	Base
+	Damager
+}
+
+func TestOffsetSink(t *testing.T) {
+	host, sub := &offsetHost{}, &offsetHost{}
+	host.SetBounds(Rect{X: 20, Y: 20, W: 70, H: 50})
+	sub.SetBounds(Rect{X: 30, Y: 35, W: 20, H: 10})
+	o := OffsetSink{Parent: host, Child: sub}
+
+	o.Damage(Rect{W: 1, H: 1}) // parent not hosted: dropped, no panic
+
+	s := &recSink{}
+	host.SetDamageSink(s)
+	o.Damage(Rect{})
+	o.Damage(Rect{X: 2, Y: 3, W: 4, H: 5})
+	sub.SetBounds(Rect{X: 30, Y: 35})
+	o.Damage(Rect{})
+	want := []Rect{{X: 10, Y: 15, W: 20, H: 10}, {X: 12, Y: 18, W: 4, H: 5}, {}}
+	if len(s.got) != len(want) {
+		t.Fatalf("got %v, want %v", s.got, want)
+	}
+	for i := range want {
+		if s.got[i] != want[i] {
+			t.Fatalf("report %d = %v, want %v", i, s.got[i], want[i])
+		}
+	}
+}
