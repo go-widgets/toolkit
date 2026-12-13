@@ -39,6 +39,7 @@ const textScrollEndPad = 8
 func (t *TextView) ScrollX() *mvvm.Observable[int] {
 	if t.hscroll == nil {
 		t.hscroll = mvvm.NewObservable(0)
+		t.hscroll.Subscribe(func(int) { t.MarkDirty() }) // every column moves
 	}
 	return t.hscroll
 }

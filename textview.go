@@ -38,6 +38,7 @@ type TextSpan struct {
 // growing those concerns.
 type TextView struct {
 	Base
+	Damager
 
 	// AccessibleName is the editor's accessible name ("Go cell 3"), reported as
 	// A11yInfo.Name. A CodeEditor falls back to its Language when it is empty.
@@ -127,6 +128,10 @@ type TextView struct {
 	// a timer). Zero value false keeps the caret visible, so nothing changes for a
 	// host that never touches it. The IME composition preview is unaffected.
 	caretHidden bool
+
+	// dmgLine/dmgCol are the caret cell the last caret report left painted: the
+	// next caret move damages it (to erase the old caret) along with the new one.
+	dmgLine, dmgCol int
 
 	// undo/redo hold point-in-time snapshots taken before each
 	// mutating edit (see pushUndo). Ports the go-widgets/tui
@@ -224,6 +229,7 @@ func (t *TextView) Text() *mvvm.Observable[string] {
 				t.adopt(s)
 			}
 		})
+		t.text.Subscribe(func(string) { t.MarkDirty() }) // any line may have changed
 	}
 	return t.text
 }
@@ -232,6 +238,7 @@ func (t *TextView) Text() *mvvm.Observable[string] {
 func (t *TextView) CursorLine() *mvvm.Observable[int] {
 	if t.curLine == nil {
 		t.curLine = mvvm.NewObservable(0)
+		t.curLine.Subscribe(func(int) { t.caretMoved() })
 	}
 	return t.curLine
 }
@@ -240,6 +247,7 @@ func (t *TextView) CursorLine() *mvvm.Observable[int] {
 func (t *TextView) CursorCol() *mvvm.Observable[int] {
 	if t.curCol == nil {
 		t.curCol = mvvm.NewObservable(0)
+		t.curCol.Subscribe(func(int) { t.caretMoved() })
 	}
 	return t.curCol
 }
@@ -252,6 +260,7 @@ func (t *TextView) CursorCol() *mvvm.Observable[int] {
 func (t *TextView) ScrollLine() *mvvm.Observable[int] {
 	if t.scroll == nil {
 		t.scroll = mvvm.NewObservable(0)
+		t.scroll.Subscribe(func(int) { t.MarkDirty() }) // every row moves
 	}
 	return t.scroll
 }
@@ -263,6 +272,7 @@ func (t *TextView) ScrollLine() *mvvm.Observable[int] {
 func (t *TextView) Selection() *mvvm.Observable[Selection] {
 	if t.sel == nil {
 		t.sel = mvvm.NewObservable(Selection{})
+		t.sel.Subscribe(func(Selection) { t.MarkDirty() }) // bands span rows
 	}
 	return t.sel
 }
@@ -273,6 +283,7 @@ func (t *TextView) Selection() *mvvm.Observable[Selection] {
 func (t *TextView) HasFocus() *mvvm.Observable[bool] {
 	if t.focus == nil {
 		t.focus = mvvm.NewObservable(false)
+		t.focus.Subscribe(func(bool) { t.MarkDirty() }) // border colour and caret
 	}
 	return t.focus
 }
@@ -291,7 +302,15 @@ func (t *TextView) CaretVisible() bool { return !t.caretHidden }
 // selection or the IME preview. A host blinks the caret by toggling this on a
 // timer; setting it back to true (e.g. on a keystroke) makes the caret solid
 // again so it never blinks off mid-typing.
-func (t *TextView) SetCaretVisible(v bool) { t.caretHidden = !v }
+func (t *TextView) SetCaretVisible(v bool) {
+	if t.caretHidden != v {
+		return // already in that state: nothing to repaint
+	}
+	t.caretHidden = !v
+	if t.Focused() {
+		t.MarkDirtyRect(t.caretRect(t.CursorLine().Get(), t.CursorCol().Get())) // a blink touches one column
+	}
+}
 
 // sync publishes the line buffer onto the Text() Observable, firing its
 // subscribers. Called at the end of every mutating edit — the OnChange
@@ -304,6 +323,9 @@ func (t *TextView) sync() {
 	t.reanchorAnnotations()
 	t.refreshPreferredHeight()
 	t.Text().Set(strings.Join(t.lines, "\n"))
+	// A Text() created by the line above holds the new value already, so its
+	// subscribers never see a change: report the edit here, not only there.
+	t.MarkDirty()
 }
 
 // adopt reloads the line buffer from a host-set Text() value and clamps the
@@ -674,6 +696,17 @@ func editsText(ev Event) bool {
 // editing event and the click that would focus it; scrolling, caret movement,
 // selection and copy still work, as in a native disabled text area.
 func (t *TextView) OnEvent(ev Event) {
+	comp, open, draft := t.composition, t.ann.open, t.ann.draft
+	t.onEvent(ev)
+	// Text, caret, selection, scroll and focus report themselves through their
+	// observables, and OpenAnnotation reports the panel moving to another line;
+	// what is left is the preview, the panel closing and the draft being typed.
+	if t.composition != comp || t.ann.open != open || t.ann.draft != draft {
+		t.MarkDirty()
+	}
+}
+
+func (t *TextView) onEvent(ev Event) {
 	if t.Disabled().Get() && editsText(ev) {
 		return
 	}

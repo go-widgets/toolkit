@@ -441,6 +441,9 @@ calling `Scene.Invalidate`:
   incrementally repainted framebuffer differs from a full `Draw`.
 - **`ListBox`** now reports its own damage: selection, scroll, focus and the
   drag-and-drop indicator repaint without a caller-side `Invalidate`.
+- **`TextView`** now reports its own damage: edits, selection, scroll, focus, IME
+  preview, annotations, minimap marks and font. A caret move or blink damages
+  only the two caret cells (the whole view when a `RowBackground` is set).
 
 Rules: every call comes from the UI thread (the one that renders); embed ONE
 `Damager` per widget, at the shallowest depth (a wrapper around another

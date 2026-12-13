@@ -87,5 +87,6 @@ func (t *TextView) SetBounds(r Rect) {
 func (t *TextView) SetFont(f Font) *Base {
 	b := t.Base.SetFont(f)
 	t.refreshPreferredHeight()
+	t.MarkDirty() // every glyph is another size
 	return b
 }

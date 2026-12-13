@@ -39,7 +39,10 @@ const (
 
 // SetMinimapMarks replaces the line marks (errors, warnings …) the minimap shows,
 // next to the search matches it shows by itself.
-func (t *TextView) SetMinimapMarks(marks []MinimapMark) { t.mmMarks = marks }
+func (t *TextView) SetMinimapMarks(marks []MinimapMark) {
+	t.mmMarks = marks
+	t.MarkDirty()
+}
 
 // MinimapMarks returns the marks last set by SetMinimapMarks.
 func (t *TextView) MinimapMarks() []MinimapMark { return t.mmMarks }
