@@ -445,7 +445,11 @@ calling `Scene.Invalidate`:
   preview, annotations, minimap marks and font. A caret move or blink damages
   only the two caret cells (the whole view when a `RowBackground` is set).
 - **`virtual.VirtualList`** now reports its own damage: wheel and programmatic
-  scrolling, and every change to its model. `VirtualGrid` does not yet.
+  scrolling, and every change to its model.
+- **`virtual.VirtualGrid`** reports its own damage too: scrolling and every
+  model change (replacing one item damages only its cell). It has no built-in
+  selection or hover; a host that keeps either calls `MarkCellDirty(i)` for the
+  cell it left and the cell it reached (`CellRect(i)` gives the local rectangle).
 - **`CodeEditor`** reports the rest of its own damage: match highlights, the
   current-match band and the completion popup (open, close, selection, scroll,
   refresh). A caret move repaints the whole view, since the current-line band
