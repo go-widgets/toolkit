@@ -441,7 +441,9 @@ calling `Scene.Invalidate`:
 Rules: every call comes from the UI thread (the one that renders); embed ONE
 `Damager` per widget, at the shallowest depth (a wrapper around another
 reporting widget forwards `SetDamageSink`/`DamageSink`); a change of z-order
-between siblings is not damaged automatically yet. Design: go-widgets/toolkit#662.
+between siblings is not damaged automatically yet. `TerminalView` now reports
+its own damage (one cell per write, the whole view when a pinned cell is
+smaller than the glyph box). Design: go-widgets/toolkit#662.
 
 ## Architecture
 

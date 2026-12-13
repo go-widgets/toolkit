@@ -90,8 +90,13 @@ type TerminalView struct {
 // markCell reports one cell damaged. Before the cell size is known (nothing is
 // drawn yet) it reports the whole view rather than an empty rectangle, which
 // the sink would read as "whole widget" anyway.
+//
+// Draw does not clip a glyph to its cell. When SetCellSize pins a cell smaller
+// than the font's glyph box, the glyph spills into neighbouring cells that a
+// one-cell rectangle would never repaint, so that case reports the whole view.
 func (t *TerminalView) markCell(col, row int) {
-	if t.cellW <= 0 || t.cellH <= 0 {
+	// An unknown size (<= 0) is below any glyph box, so one comparison covers both.
+	if t.cellW < t.glyphAdvance() || t.cellH < t.glyphHeight() {
 		t.MarkDirty()
 		return
 	}
@@ -359,6 +364,12 @@ func (t *TerminalView) Draw(p painter.Painter, theme *Theme) {
 	defBG := t.DefaultBG
 	if defBG.A == 0 {
 		defBG = theme.Surface
+	}
+	// A glyph larger than its cell must not paint outside the view: the damage
+	// a change reports never reaches beyond the view's own bounds.
+	if clr, ok := p.(painter.Clipper); ok {
+		clr.PushClip(painter.Rect{X: r.X, Y: r.Y, W: r.W, H: r.H})
+		defer clr.PopClip()
 	}
 	fillRect(p, r.X, r.Y, r.W, r.H, defBG)
 	for row := 0; row < t.Rows; row++ {
