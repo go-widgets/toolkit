@@ -140,3 +140,55 @@ func TestTextViewCaretMoveAndRenderZeroAlloc(t *testing.T) {
 		t.Fatalf("TextView caret move + Render allocated %.1f objs/op, but Draw alone allocates %.1f", got, draw)
 	}
 }
+
+// The caret is clipped to the window like the rows are (#672). A view without
+// scrollbars whose cursor line is scrolled off-screen used to paint the caret
+// above (or below) its own rect, where damage clamped to the widget rect never
+// repaints it: the stroke stayed behind as a stale sliver once the view scrolled
+// back. CodeEditor draws through the same TextView.Draw, so it is covered too.
+func TestCaretScrolledOutOfViewLeavesNoStalePixels(t *testing.T) {
+	const lines = "zero\none\ntwo\nthree\nfour\nfive\nsix\nseven\neight\nnine"
+	editor := toolkit.NewCodeEditor(lines)
+	for name, c := range map[string]struct {
+		w  toolkit.Widget
+		tv *toolkit.TextView
+	}{
+		"TextView":   {nil, toolkit.NewTextView(lines)},
+		"CodeEditor": {editor, editor.TextView},
+	} {
+		t.Run(name, func(t *testing.T) {
+			if c.w == nil {
+				c.w = c.tv
+			}
+			c.w.SetBounds(Rect{X: 5, Y: 30, W: 120, H: 40})
+			c.tv.SetFocused(true)
+			root := newBox(Rect{X: 0, Y: 0, W: 130, H: 100}, grey, c.w)
+			scenetest.SelfReportOracle(t, root, 130, 100, nil, []func(){
+				func() { c.tv.ScrollLine().Set(3) }, // the caret (line 0) is now above the view
+				func() { c.tv.ScrollLine().Set(0) }, // back: no sliver may be left above it
+				func() { c.tv.CursorLine().Set(9) }, // the caret is now below the view
+				func() { c.tv.ScrollLine().Set(6) },
+				func() { c.tv.ScrollLine().Set(0) },
+			})
+		})
+	}
+}
+
+// A current-line band (the CodeEditor's RowBackground) makes a caret move change
+// the whole row, not just the stroke: a TextView with the hook must repaint the
+// row it left and the row it reached.
+func TestTextViewRowBandFollowsTheCaret(t *testing.T) {
+	v := toolkit.NewTextView("alpha\nbeta\ngamma\ndelta")
+	v.SetBounds(Rect{X: 5, Y: 5, W: 150, H: 90})
+	v.SetFocused(true)
+	v.RowBackground = func(i int) (toolkit.RGBA, bool) {
+		if i == v.CursorLine().Get() {
+			return toolkit.RGBA{R: 255, G: 240, B: 160, A: 255}, true
+		}
+		return toolkit.RGBA{}, false
+	}
+	root := newBox(Rect{X: 0, Y: 0, W: 160, H: 100}, grey, v)
+	down := func() { v.OnEvent(toolkit.Event{Kind: toolkit.EventKeyDown, Code: "ArrowDown"}) }
+	up := func() { v.OnEvent(toolkit.Event{Kind: toolkit.EventKeyDown, Code: "ArrowUp"}) }
+	scenetest.SelfReportOracle(t, root, 160, 100, nil, []func(){down, down, up, func() { v.CursorLine().Set(3) }, up})
+}

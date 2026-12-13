@@ -128,6 +128,20 @@ func TestTextViewCaretMoveReportsTwoCells(t *testing.T) {
 	}
 }
 
+// A row band (RowBackground) follows the caret line, so a caret move repaints
+// the whole view: reporting only the two stroke cells would leave the band of the
+// row the caret left on screen (#672).
+func TestTextViewCaretMoveUnderRowBandReportsTheWholeView(t *testing.T) {
+	v := damagedTextView("abc\ndef", true)
+	v.RowBackground = func(i int) (RGBA, bool) { return RGBA{A: 255}, i == v.CursorLine().Get() }
+	s := &recSink{}
+	v.SetDamageSink(s)
+	v.OnEvent(Event{Kind: EventKeyDown, Code: "ArrowDown"})
+	if len(s.got) != 1 || s.got[0] != (Rect{}) {
+		t.Fatalf("reported %v, want one whole-view report", s.got)
+	}
+}
+
 // The caret rect follows the scroll offsets, not the buffer origin.
 func TestTextViewCaretRectFollowsScroll(t *testing.T) {
 	v := damagedTextView("a\nb\nc\nd\ne\nf\ng\nh\ni\nj\nk\nl", true)
