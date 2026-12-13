@@ -21,6 +21,7 @@ func (f metricFont) Draw(painter.Painter, int, int, string, RGBA) {}
 func TestTerminalSetCellSizeRefitsAndFiresOnResize(t *testing.T) {
 	var sizes [][2]int
 	term := NewTerminal(1, 1, 0)
+	term.SetPadding(0)       // these tests assert the bare cell geometry
 	term.SetCellSize(16, 16) // before bounds: takes effect at SetBounds
 	term.OnResize = func(c, r int) { sizes = append(sizes, [2]int{c, r}) }
 	if term.CellWidth() != 0 || term.CellHeight() != 0 {
@@ -50,6 +51,7 @@ func TestTerminalSetCellSizeRefitsAndFiresOnResize(t *testing.T) {
 
 func TestTerminalSetCellSizeOneAxisKeepsFontOnTheOther(t *testing.T) {
 	term := NewTerminal(1, 1, 0)
+	term.SetPadding(0) // these tests assert the bare cell geometry
 	term.SetFont(metricFont{adv: 7, h: 13})
 	term.SetBounds(Rect{W: 140, H: 130})
 	term.SetCellSize(0, 10)
@@ -64,6 +66,7 @@ func TestTerminalSetCellSizeOneAxisKeepsFontOnTheOther(t *testing.T) {
 func TestTerminalSetFontRefitsAndFiresOnResize(t *testing.T) {
 	var sizes [][2]int
 	term := NewTerminal(1, 1, 0)
+	term.SetPadding(0)                       // these tests assert the bare cell geometry
 	term.SetFont(metricFont{adv: 10, h: 10}) // before bounds: no grid change
 	term.OnResize = func(c, r int) { sizes = append(sizes, [2]int{c, r}) }
 	term.SetBounds(Rect{W: 100, H: 100})
@@ -87,6 +90,7 @@ func TestTerminalSetFontRefitsAndFiresOnResize(t *testing.T) {
 
 func TestTerminalPinnedCellSizeMapsClicks(t *testing.T) {
 	term := NewTerminal(1, 1, 0)
+	term.SetPadding(0) // these tests assert the bare cell geometry
 	term.SetCellSize(16, 16)
 	term.SetBounds(Rect{W: 160, H: 160})
 	term.OnEvent(Event{Kind: EventClick, X: 33, Y: 17})
