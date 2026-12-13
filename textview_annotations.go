@@ -89,7 +89,12 @@ type annState struct {
 // EnableAnnotations turns the annotation gutter on: a column left of the line
 // numbers holding one marker per annotated line, a click on it (or
 // Ctrl+Shift+M for the caret's line) opening the panel. Off by default.
-func (t *TextView) EnableAnnotations(on bool) { t.annOn = on }
+func (t *TextView) EnableAnnotations(on bool) {
+	if t.annOn != on {
+		t.annOn = on
+		t.MarkDirty() // the gutter appears or goes, and the text shifts with it
+	}
+}
 
 // AnnotationsEnabled reports whether the annotation gutter is on.
 func (t *TextView) AnnotationsEnabled() bool { return t.annOn }
@@ -102,6 +107,7 @@ func (t *TextView) Annotations() *mvvm.ObservableList[Annotation] {
 	if t.ann.list == nil {
 		t.ann.list = mvvm.NewObservableList[Annotation]()
 		t.ann.list.SubscribeChanged(t.annSnapshot)
+		t.ann.list.SubscribeChanged(t.MarkDirty) // a marker came, went or moved
 	}
 	return t.ann.list
 }
@@ -174,12 +180,14 @@ func (t *TextView) OpenAnnotation(line int) {
 		t.ann.draft = a.Text
 	}
 	t.refreshPreferredHeight()
+	t.MarkDirty()
 }
 
 // CloseAnnotation closes the panel, keeping the stored comment as it was.
 func (t *TextView) CloseAnnotation() {
 	t.ann.open = false
 	t.refreshPreferredHeight()
+	t.MarkDirty()
 }
 
 // AnnotationOpen reports the line the panel is open on, if it is.

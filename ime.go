@@ -318,6 +318,7 @@ var _ Composer = (*Entry)(nil)
 
 // SetPreedit implements [Composer].
 func (t *TextView) SetPreedit(p Preedit) {
+	defer t.MarkDirty() // the preview is drawn at the caret
 	if t.Disabled().Get() || t.ann.open {
 		t.composition, t.pre = "", preeditMeta{}
 		return
@@ -335,13 +336,17 @@ func (t *TextView) Preedit() Preedit { return t.pre.view(t.composition) }
 func (t *TextView) CommitText(text string) {
 	text, _ = boundedText(text, MaxCommitRunes, true)
 	t.composition, t.pre = "", preeditMeta{}
+	t.MarkDirty()
 	if text != "" {
 		t.OnEvent(Event{Kind: EventChar, Code: text})
 	}
 }
 
 // CancelPreedit implements [Composer].
-func (t *TextView) CancelPreedit() { t.composition, t.pre = "", preeditMeta{} }
+func (t *TextView) CancelPreedit() {
+	t.composition, t.pre = "", preeditMeta{}
+	t.MarkDirty()
+}
 
 // CompositionRect implements [Composer].
 func (t *TextView) CompositionRect() Rect {
