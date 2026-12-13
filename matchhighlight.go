@@ -55,6 +55,7 @@ func (t *TextView) paintMatchBands(p painter.Painter, i, textX, y, lineH int, r 
 // match; the bands simply stack (their tints are translucent).
 func (c *CodeEditor) SetMatchHighlights(ranges []Selection) {
 	c.matchRanges = ranges
+	c.MarkDirty() // bands span rows
 }
 
 // MatchHighlights returns a copy of the current soft match ranges, in the order
@@ -70,6 +71,7 @@ func (c *CodeEditor) MatchHighlights() []Selection {
 // highlight set.
 func (c *CodeEditor) SetCurrentMatch(sel Selection) {
 	c.currentMatch = sel
+	c.MarkDirty()
 }
 
 // CurrentMatch returns the range currently emphasised, or the zero Selection
@@ -81,6 +83,7 @@ func (c *CodeEditor) CurrentMatch() Selection { return c.currentMatch }
 func (c *CodeEditor) ClearMatchHighlights() {
 	c.matchRanges = nil
 	c.currentMatch = Selection{}
+	c.MarkDirty()
 }
 
 // ScrollToMatch scrolls the editor vertically so sel's start line is visible,
