@@ -199,7 +199,7 @@ func (t *Terminal) SetFont(f Font) *Base {
 
 // DefaultTerminalPadding is the logical-pixel gap a Terminal leaves between
 // its frame and the cell grid on every side until SetPadding says otherwise.
-const DefaultTerminalPadding = 4
+const DefaultTerminalPadding = 8
 
 // maxTerminalPadding bounds SetPadding (logical pixels) so the scaled gap
 // cannot overflow the fit arithmetic.

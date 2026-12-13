@@ -19,8 +19,8 @@ func TestTerminalPaddingScalesWithMetricScale(t *testing.T) {
 		SetMetricScale(scale)
 		term := NewTerminal(1, 1, 0)
 		want := scaled(DefaultTerminalPadding)
-		if got := term.padding(); got != want || want < 4 {
-			t.Errorf("scale %v: padding = %d, want %d (>= 4)", scale, got, want)
+		if got := term.padding(); got != want || want < 8 || DefaultTerminalPadding != 8 {
+			t.Errorf("scale %v: padding = %d, want %d (>= 8)", scale, got, want)
 		}
 		term.SetPadding(3)
 		if got := term.padding(); got != scaled(3) {
