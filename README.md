@@ -444,6 +444,8 @@ calling `Scene.Invalidate`:
 - **`TextView`** now reports its own damage: edits, selection, scroll, focus, IME
   preview, annotations, minimap marks and font. A caret move or blink damages
   only the two caret cells (the whole view when a `RowBackground` is set).
+- **`virtual.VirtualList`** now reports its own damage: wheel and programmatic
+  scrolling, and every change to its model. `VirtualGrid` does not yet.
 
 Rules: every call comes from the UI thread (the one that renders); embed ONE
 `Damager` per widget, at the shallowest depth (a wrapper around another

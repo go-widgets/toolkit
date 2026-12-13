@@ -205,6 +205,9 @@ func remapMoveTop(top, from, to int) int {
 // above the viewport.
 type VirtualList[T any] struct {
 	toolkit.Base
+	// Damager reports the list's own damage (scroll, model changes) to a scene
+	// host, so no manual Invalidate is needed.
+	toolkit.Damager
 
 	// Model is the live backing collection. Setting it (via the field or
 	// NewVirtualList) rewires the subscription on the next operation.
@@ -340,13 +343,21 @@ func (v *VirtualList[T]) clampOffset(off int) int {
 // ScrollTo sets the pixel scroll offset, clamped to the valid range.
 func (v *VirtualList[T]) ScrollTo(offset int) {
 	v.ensure()
-	v.ScrollOffset = v.clampOffset(offset)
+	v.setOffset(v.clampOffset(offset))
+}
+
+// setOffset stores the scroll offset and reports the damage when it moved.
+func (v *VirtualList[T]) setOffset(off int) {
+	if off != v.ScrollOffset {
+		v.ScrollOffset = off
+		v.MarkDirty()
+	}
 }
 
 // ScrollBy shifts the pixel scroll offset by delta, clamped.
 func (v *VirtualList[T]) ScrollBy(delta int) {
 	v.ensure()
-	v.ScrollOffset = v.clampOffset(v.ScrollOffset + delta)
+	v.setOffset(v.clampOffset(v.ScrollOffset + delta))
 }
 
 // ScrollByRows shifts the viewport by whole rows (negative scrolls up),
@@ -365,7 +376,7 @@ func (v *VirtualList[T]) ScrollByRows(delta int) {
 	if nf > v.idx.n {
 		nf = v.idx.n
 	}
-	v.ScrollOffset = v.clampOffset(v.idx.prefix(nf))
+	v.setOffset(v.clampOffset(v.idx.prefix(nf)))
 }
 
 // VisibleRange returns the index of the first visible row and the number of
@@ -419,6 +430,7 @@ func (v *VirtualList[T]) onChange(ev mvvm.ListEvent[T]) {
 	}
 	v.idx = buildIndex(v.modelLen(), v.rowHeightFn())
 	v.ScrollOffset = v.clampOffset(v.idx.prefix(top) + rem)
+	v.MarkDirty() // rows came, went or moved
 }
 
 // Draw paints only the rows intersecting the viewport, positioning row i at its
