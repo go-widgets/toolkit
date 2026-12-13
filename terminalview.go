@@ -31,6 +31,7 @@ type TermCell struct {
 // can drive a shell.
 type TerminalView struct {
 	Base
+	Damager
 
 	// Cols and Rows are the grid dimensions. Cells is row-major: the
 	// cell at (col, row) lives at Cells[row*Cols+col].
@@ -78,6 +79,37 @@ type TerminalView struct {
 	// SetCellSize can recompute the resolved size immediately while Draw
 	// stays a no-op until the placement is known.
 	bounded bool
+
+	// shCol / shRow / shVis are the cursor cell and visibility as last reported
+	// to the damage sink, so a move can damage the cell the cursor LEFT as well
+	// as the one it reached (an Observable subscriber sees only the new value).
+	shCol, shRow int
+	shVis        bool
+}
+
+// markCell reports one cell damaged. Before the cell size is known (nothing is
+// drawn yet) it reports the whole view rather than an empty rectangle, which
+// the sink would read as "whole widget" anyway.
+func (t *TerminalView) markCell(col, row int) {
+	if t.cellW <= 0 || t.cellH <= 0 {
+		t.MarkDirty()
+		return
+	}
+	// MarkDirtyRect takes widget-local coordinates: the scene adds the view's origin.
+	t.MarkDirtyRect(Rect{X: col * t.cellW, Y: row * t.cellH, W: t.cellW, H: t.cellH})
+}
+
+// syncCursor damages the cell the block cursor left and the one it reached,
+// whenever it is (or was) drawn. It runs from the three cursor observables.
+func (t *TerminalView) syncCursor() {
+	col, row, vis := t.CursorCol().Get(), t.CursorRow().Get(), t.CursorVisible().Get()
+	if t.shVis && t.inRange(t.shCol, t.shRow) {
+		t.markCell(t.shCol, t.shRow)
+	}
+	if vis && t.inRange(col, row) {
+		t.markCell(col, row)
+	}
+	t.shCol, t.shRow, t.shVis = col, row, vis
 }
 
 // NewTerminalView allocates a blank cols×rows grid with the cursor
@@ -100,6 +132,7 @@ func NewTerminalView(cols, rows int) *TerminalView {
 func (t *TerminalView) CursorCol() *mvvm.Observable[int] {
 	if t.cursorCol == nil {
 		t.cursorCol = mvvm.NewObservable(0)
+		t.cursorCol.Subscribe(func(int) { t.syncCursor() })
 	}
 	return t.cursorCol
 }
@@ -109,6 +142,7 @@ func (t *TerminalView) CursorCol() *mvvm.Observable[int] {
 func (t *TerminalView) CursorRow() *mvvm.Observable[int] {
 	if t.cursorRow == nil {
 		t.cursorRow = mvvm.NewObservable(0)
+		t.cursorRow.Subscribe(func(int) { t.syncCursor() })
 	}
 	return t.cursorRow
 }
@@ -118,6 +152,7 @@ func (t *TerminalView) CursorRow() *mvvm.Observable[int] {
 func (t *TerminalView) CursorVisible() *mvvm.Observable[bool] {
 	if t.cursorVisible == nil {
 		t.cursorVisible = mvvm.NewObservable(false)
+		t.cursorVisible.Subscribe(func(bool) { t.syncCursor() })
 	}
 	return t.cursorVisible
 }
@@ -147,6 +182,7 @@ func (t *TerminalView) Resize(newCols, newRows int) {
 	t.Cells = out
 	t.Cols = newCols
 	t.Rows = newRows
+	t.MarkDirty()
 	if t.CursorCol().Get() >= t.Cols {
 		t.CursorCol().Set(t.Cols - 1)
 	}
@@ -167,6 +203,7 @@ func (t *TerminalView) SetCell(col, row int, ru rune, fg, bg RGBA) {
 		return
 	}
 	t.Cells[row*t.Cols+col] = TermCell{Rune: ru, FG: fg, BG: bg}
+	t.markCell(col, row)
 }
 
 // Put writes ru at (col, row) using the view's pen colours
@@ -200,6 +237,7 @@ func (t *TerminalView) Write(s string) {
 			t.newline()
 		default:
 			t.Cells[t.CursorRow().Get()*t.Cols+t.CursorCol().Get()] = TermCell{Rune: ru, FG: t.DefaultFG, BG: t.DefaultBG}
+			t.markCell(t.CursorCol().Get(), t.CursorRow().Get())
 			t.CursorCol().Set(t.CursorCol().Get() + 1)
 			if t.CursorCol().Get() >= t.Cols {
 				t.newline()
@@ -226,6 +264,7 @@ func (t *TerminalView) ScrollUp(n int) {
 	if n <= 0 {
 		return
 	}
+	t.MarkDirty() // every row moves
 	if n >= t.Rows {
 		for i := range t.Cells {
 			t.Cells[i] = TermCell{}
@@ -246,8 +285,11 @@ func (t *TerminalView) ScrollUp(n int) {
 func (t *TerminalView) SetBounds(r Rect) {
 	t.Base.SetBounds(r)
 	t.bounded = true
-	t.cellW = t.resolveCellW()
-	t.cellH = t.resolveCellH()
+	cw, ch := t.resolveCellW(), t.resolveCellH()
+	if cw != t.cellW || ch != t.cellH {
+		t.MarkDirty() // the grid re-tiles
+	}
+	t.cellW, t.cellH = cw, ch
 }
 
 // SetCellSize pins an explicit per-cell pixel size, overriding the
@@ -262,6 +304,7 @@ func (t *TerminalView) SetCellSize(w, h int) {
 	if t.bounded {
 		t.cellW = t.resolveCellW()
 		t.cellH = t.resolveCellH()
+		t.MarkDirty()
 	}
 }
 
