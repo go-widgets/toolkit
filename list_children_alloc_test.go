@@ -91,8 +91,60 @@ func TestSectionedChildrenRebuildsDesyncedCache(t *testing.T) {
 	lb.SetBounds(Rect{W: 200, H: 200})
 	lb.Children()
 	lb.kids = lb.kids[:1]
+	defer func() {
+		if r := recover(); r != nil {
+			t.Errorf("Children() panicked on a truncated cache instead of rebuilding: %v", r)
+		}
+	}()
 	if got := len(lb.Children()); got != 6 {
-		t.Fatalf("Children() after a truncated cache = %d, want 6", got)
+		t.Errorf("Children() after a truncated cache = %d, want 6", got)
+	}
+}
+
+// TestSectionedChildrenTailShrinkIsNoticed: dropping the LAST item leaves every
+// remaining row matching its cached twin; only the length check notices.
+func TestSectionedChildrenTailShrinkIsNoticed(t *testing.T) {
+	lb := NewSectionedListBox(twoSections()...)
+	lb.SetBounds(Rect{W: 200, H: 200})
+	lb.Children()
+	last := &lb.Sections[len(lb.Sections)-1]
+	last.Items = last.Items[:len(last.Items)-1]
+	if got := len(lb.Children()); got != 5 {
+		t.Errorf("Children() after dropping the last item = %d, want 5", got)
+	}
+}
+
+// TestAdvCallerWritesIntoChildren: a caller writing into the returned slice
+// must not break the widget.
+func TestAdvCallerWritesIntoChildren(t *testing.T) {
+	lb := NewSectionedListBox(twoSections()...)
+	lb.SetBounds(Rect{W: 200, H: 200})
+	kids := lb.Children()
+	kids[0] = nil
+	defer func() {
+		if r := recover(); r != nil {
+			t.Fatalf("Children() panicked after caller wrote into its result: %v", r)
+		}
+	}()
+	if got := lb.Children(); got[0] == nil {
+		t.Fatalf("caller's write leaked into the widget's next Children()")
+	}
+}
+
+// TestSectionedChildrenReuseDocumented: the documented reuse -- while Sections
+// is unchanged the same slice and proxies come back, updated in place.
+func TestSectionedChildrenReuseDocumented(t *testing.T) {
+	lb := NewSectionedListBox(twoSections()...)
+	lb.SetBounds(Rect{W: 200, H: 200})
+	lb.Selected().Set(0)
+	old := lb.Children()
+	lb.Selected().Set(1)
+	again := lb.Children()
+	if &old[0] != &again[0] {
+		t.Fatal("expected the cached slice to be reused")
+	}
+	if v := old[1].(Accessible).A11y().Value; v != "" {
+		t.Errorf("proxy 1 Value = %q after selection moved off it, want empty (updated in place)", v)
 	}
 }
 

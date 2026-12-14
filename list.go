@@ -1285,6 +1285,11 @@ func (l *ListBox) scrollToSelectedSectioned() {
 // The proxies are non-visual — they are never laid out or painted, only the
 // accessibility walk reads them. A flat ListBox holds no child widgets, so this
 // returns nil and its accessibility is unchanged.
+//
+// The returned slice and its proxies are cached: they are reused and updated in
+// place (bounds, "selected" marker) between calls while Sections is unchanged,
+// and replaced when it changes. Callers must not retain them across calls nor
+// modify them, and the UI must be driven from a single goroutine.
 func (l *ListBox) Children() []Widget {
 	if !l.sectioned() {
 		return nil
@@ -1342,5 +1347,15 @@ func (l *ListBox) kidsFresh() bool {
 			idx++
 		}
 	}
-	return i == len(l.kidRows)
+	if i != len(l.kidRows) {
+		return false
+	}
+	// A caller that wrote into the returned slice leaves something that is not
+	// our proxy: rebuild rather than trust it.
+	for _, k := range l.kids {
+		if _, ok := k.(*isoProxy); !ok {
+			return false
+		}
+	}
+	return true
 }
