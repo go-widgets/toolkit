@@ -84,6 +84,18 @@ func TestSectionedChildrenTracksChanges(t *testing.T) {
 	}
 }
 
+// TestSectionedChildrenRebuildsDesyncedCache: a cache whose proxy slice no
+// longer matches its rows is rebuilt, never indexed out of range.
+func TestSectionedChildrenRebuildsDesyncedCache(t *testing.T) {
+	lb := NewSectionedListBox(twoSections()...)
+	lb.SetBounds(Rect{W: 200, H: 200})
+	lb.Children()
+	lb.kids = lb.kids[:1]
+	if got := len(lb.Children()); got != 6 {
+		t.Fatalf("Children() after a truncated cache = %d, want 6", got)
+	}
+}
+
 // TestSectionedChildrenGeometry: proxy bounds follow bounds and scroll.
 func TestSectionedChildrenGeometry(t *testing.T) {
 	lb := NewSectionedListBox(manySections()...)
