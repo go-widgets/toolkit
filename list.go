@@ -1322,8 +1322,9 @@ func (l *ListBox) Children() []Widget {
 // allocating, so an edit to a title or an item (Sections is a public field)
 // is noticed on the very next call.
 func (l *ListBox) kidsFresh() bool {
-	// kids and kidRows are only ever assigned together (see Children), so they
-	// have the same length; the walk below also rejects an empty cache.
+	if len(l.kids) != len(l.kidRows) {
+		return false
+	}
 	i, idx := 0, 0
 	for s := range l.Sections {
 		sec := &l.Sections[s]
