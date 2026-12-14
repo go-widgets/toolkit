@@ -68,6 +68,12 @@ type ListBox struct {
 	// next SetBounds/Draw to re-lay the rows out.
 	Sections []ListSection
 
+	// kids/kidRows cache the sectioned accessibility proxies [ListBox.Children]
+	// returns, rebuilt only when Sections changes (see kidsFresh).
+	kids       []Widget
+	kidProxies []*isoProxy // the proxies in kids as built; kids is compared against it
+	kidRows    []lbRow
+
 	// RowHeight is the height of a row in LOGICAL pixels, multiplied by
 	// [MetricScale] when drawn and hit-tested, like every other size here;
 	// default 18 via NewListBox. It used to hold device pixels fixed at
@@ -1280,25 +1286,82 @@ func (l *ListBox) scrollToSelectedSectioned() {
 // The proxies are non-visual — they are never laid out or painted, only the
 // accessibility walk reads them. A flat ListBox holds no child widgets, so this
 // returns nil and its accessibility is unchanged.
+//
+// The returned slice and its proxies are cached: they are reused and updated in
+// place (bounds, "selected" marker) between calls while Sections is unchanged,
+// and replaced when it changes. Callers must not retain them across calls nor
+// modify them, and the UI must be driven from a single goroutine.
 func (l *ListBox) Children() []Widget {
 	if !l.sectioned() {
 		return nil
 	}
+	if !l.kidsFresh() {
+		rows := l.sectionRows()
+		l.kidRows = rows
+		l.kids = make([]Widget, len(rows))
+		l.kidProxies = make([]*isoProxy, len(rows))
+		for i, row := range rows {
+			var pr *isoProxy
+			if row.header {
+				pr = &isoProxy{info: A11yInfo{Role: RoleHeading, Name: row.text}, id: "header:" + row.text}
+			} else {
+				pr = &isoProxy{info: A11yInfo{Role: RoleListItem, Name: row.text}, id: "item:" + row.text}
+			}
+			l.kidProxies[i] = pr
+			l.kids[i] = pr
+		}
+	}
+	// Geometry and the selected marker change without the rows changing, so
+	// they are refreshed in place on every call (no allocation).
 	r := l.Bounds()
 	rh := l.rowHeight()
 	start := l.clampedScrollRow()
 	sel := l.Selected().Get()
-	var out []Widget
-	for i, row := range l.sectionRows() {
-		y := r.Y + (i-start)*rh
-		var pr *isoProxy
-		if row.header {
-			pr = &isoProxy{info: A11yInfo{Role: RoleHeading, Name: row.text}, id: "header:" + row.text}
-		} else {
-			pr = &isoProxy{info: A11yInfo{Role: RoleListItem, Name: row.text, Value: stateValue(row.item == sel, "selected")}, id: "item:" + row.text}
+	for i, row := range l.kidRows {
+		pr := l.kidProxies[i]
+		if !row.header {
+			pr.info.Value = stateValue(row.item == sel, "selected")
 		}
-		pr.SetBounds(Rect{X: r.X, Y: y, W: r.W, H: rh})
-		out = append(out, pr)
+		pr.SetBounds(Rect{X: r.X, Y: r.Y + (i-start)*rh, W: r.W, H: rh})
 	}
-	return out
+	return l.kids
+}
+
+// kidsFresh reports whether the cached accessibility proxies still describe
+// the current Sections: it walks Sections against the cached rows without
+// allocating, so an edit to a title or an item (Sections is a public field)
+// is noticed on the very next call.
+func (l *ListBox) kidsFresh() bool {
+	if len(l.kids) != len(l.kidRows) || len(l.kidProxies) != len(l.kids) {
+		return false
+	}
+	i, idx := 0, 0
+	for s := range l.Sections {
+		sec := &l.Sections[s]
+		if sec.Title != "" {
+			if i >= len(l.kidRows) || !l.kidRows[i].header || l.kidRows[i].text != sec.Title {
+				return false
+			}
+			i++
+		}
+		for _, it := range sec.Items {
+			if i >= len(l.kidRows) || l.kidRows[i].header || l.kidRows[i].text != it || l.kidRows[i].item != idx {
+				return false
+			}
+			i++
+			idx++
+		}
+	}
+	if i != len(l.kidRows) {
+		return false
+	}
+	// A caller that wrote into the returned slice (a nil, a foreign widget, or
+	// one of our proxies moved to another slot) leaves a slot that is not the
+	// proxy we put there: compare by identity and rebuild rather than trust it.
+	for j, k := range l.kids {
+		if k != Widget(l.kidProxies[j]) {
+			return false
+		}
+	}
+	return true
 }
