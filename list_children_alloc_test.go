@@ -131,6 +131,26 @@ func TestAdvCallerWritesIntoChildren(t *testing.T) {
 	}
 }
 
+// TestSectionedChildrenCallerSwapsSlots: a caller moving one of OUR proxies into
+// another slot (a swap, a sort) is detected by identity and the cache rebuilt.
+func TestSectionedChildrenCallerSwapsSlots(t *testing.T) {
+	lb := NewSectionedListBox(twoSections()...)
+	lb.SetBounds(Rect{W: 200, H: 200})
+	kids := lb.Children()
+	kids[0] = kids[1]
+	got := lb.Children()
+	if got[0] == got[1] {
+		t.Fatal("slot 0 still aliases slot 1 after the caller's write")
+	}
+	if len(got) != 6 {
+		t.Fatalf("rows = %d, want 6", len(got))
+	}
+	snap := childrenSnapshot(t, lb)
+	if snap[0].Role != RoleHeading || snap[0].Name != "Favorites" {
+		t.Errorf("slot 0 = %+v, want the Favorites header", snap[0])
+	}
+}
+
 // TestSectionedChildrenReuseDocumented: the documented reuse -- while Sections
 // is unchanged the same slice and proxies come back, updated in place.
 func TestSectionedChildrenReuseDocumented(t *testing.T) {

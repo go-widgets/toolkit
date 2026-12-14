@@ -70,8 +70,9 @@ type ListBox struct {
 
 	// kids/kidRows cache the sectioned accessibility proxies [ListBox.Children]
 	// returns, rebuilt only when Sections changes (see kidsFresh).
-	kids    []Widget
-	kidRows []lbRow
+	kids       []Widget
+	kidProxies []*isoProxy // the proxies in kids as built; kids is compared against it
+	kidRows    []lbRow
 
 	// RowHeight is the height of a row in LOGICAL pixels, multiplied by
 	// [MetricScale] when drawn and hit-tested, like every other size here;
@@ -1298,12 +1299,16 @@ func (l *ListBox) Children() []Widget {
 		rows := l.sectionRows()
 		l.kidRows = rows
 		l.kids = make([]Widget, len(rows))
+		l.kidProxies = make([]*isoProxy, len(rows))
 		for i, row := range rows {
+			var pr *isoProxy
 			if row.header {
-				l.kids[i] = &isoProxy{info: A11yInfo{Role: RoleHeading, Name: row.text}, id: "header:" + row.text}
+				pr = &isoProxy{info: A11yInfo{Role: RoleHeading, Name: row.text}, id: "header:" + row.text}
 			} else {
-				l.kids[i] = &isoProxy{info: A11yInfo{Role: RoleListItem, Name: row.text}, id: "item:" + row.text}
+				pr = &isoProxy{info: A11yInfo{Role: RoleListItem, Name: row.text}, id: "item:" + row.text}
 			}
+			l.kidProxies[i] = pr
+			l.kids[i] = pr
 		}
 	}
 	// Geometry and the selected marker change without the rows changing, so
@@ -1313,7 +1318,7 @@ func (l *ListBox) Children() []Widget {
 	start := l.clampedScrollRow()
 	sel := l.Selected().Get()
 	for i, row := range l.kidRows {
-		pr := l.kids[i].(*isoProxy)
+		pr := l.kidProxies[i]
 		if !row.header {
 			pr.info.Value = stateValue(row.item == sel, "selected")
 		}
@@ -1327,7 +1332,7 @@ func (l *ListBox) Children() []Widget {
 // allocating, so an edit to a title or an item (Sections is a public field)
 // is noticed on the very next call.
 func (l *ListBox) kidsFresh() bool {
-	if len(l.kids) != len(l.kidRows) {
+	if len(l.kids) != len(l.kidRows) || len(l.kidProxies) != len(l.kids) {
 		return false
 	}
 	i, idx := 0, 0
@@ -1350,10 +1355,11 @@ func (l *ListBox) kidsFresh() bool {
 	if i != len(l.kidRows) {
 		return false
 	}
-	// A caller that wrote into the returned slice leaves something that is not
-	// our proxy: rebuild rather than trust it.
-	for _, k := range l.kids {
-		if _, ok := k.(*isoProxy); !ok {
+	// A caller that wrote into the returned slice (a nil, a foreign widget, or
+	// one of our proxies moved to another slot) leaves a slot that is not the
+	// proxy we put there: compare by identity and rebuild rather than trust it.
+	for j, k := range l.kids {
+		if k != Widget(l.kidProxies[j]) {
 			return false
 		}
 	}
