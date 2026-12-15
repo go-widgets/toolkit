@@ -15,13 +15,10 @@ func (e *Entry) CaretVisible() bool { return !e.caretHidden }
 // setting it back to true (e.g. on a keystroke) makes the caret solid again.
 // Only the caret's own column is reported, as TextView does.
 func (e *Entry) SetCaretVisible(v bool) {
-	if e.caretHidden != v {
-		return // already in that state: nothing to repaint
-	}
 	e.caretHidden = !v
-	if !e.focused {
-		return // an unfocused field draws no caret either way
-	}
+	// Nothing is reported when nothing changes on screen: the stroke Draw last
+	// painted is compared with the one it would paint now (an unfocused field
+	// paints none, and a repeated state paints the same).
 	e.reportCaretChange(false)
 }
 
@@ -72,6 +69,9 @@ func (e *Entry) reportCaretChange(whole bool) {
 		e.caretKnown = false
 		e.MarkDirty()
 		return
+	}
+	if next == e.caret {
+		return // the same stroke (or none) stays: nothing changes on screen
 	}
 	if e.caret != (Rect{}) {
 		e.MarkDirtyRect(e.caret)

@@ -71,6 +71,11 @@ func TestEntryCaretBlinkReportsTheStroke(t *testing.T) {
 	if len(s.got) != 1 || s.got[0] != stroke || !e.CaretVisible() {
 		t.Fatalf("show: reported %v, want [%v]", s.got, stroke)
 	}
+	s.got = nil
+	e.SetCaretVisible(true)
+	if len(s.got) != 0 {
+		t.Fatalf("showing a shown caret reported %v", s.got)
+	}
 }
 
 // Moving while the stroke is hidden, or while the field is not focused, paints
