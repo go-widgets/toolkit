@@ -440,7 +440,10 @@ calling `Scene.Invalidate`:
   model changes without ever calling `Invalidate` and fails when the
   incrementally repainted framebuffer differs from a full `Draw`.
 - **`ListBox`** now reports its own damage: selection, scroll, focus and the
-  drag-and-drop indicator repaint without a caller-side `Invalidate`.
+  drag-and-drop indicator repaint without a caller-side `Invalidate`. An arrow
+  key, a click or a multi-select edit that does not scroll damages only the rows
+  whose highlight changed (the old and the new one), not the whole list; a move
+  that scrolls still repaints it all.
 - **`TextView`** now reports its own damage: edits, selection, scroll, focus, IME
   preview, annotations, minimap marks and font. A caret move or blink damages
   only the two caret cells (the whole view when a `RowBackground` is set).

@@ -84,6 +84,10 @@ type ListBox struct {
 	// selection is MVVM-only: it lives in an unexported Observable exposed via
 	// [ListBox.Selected]; there is no settable Selected field.
 	selectedRow *mvvm.Observable[int]
+
+	// selPrev is the value selectedRow held before its latest change, so the
+	// subscriber can report the row the cursor left as well as the one it reached.
+	selPrev     int
 	OnActivate  func(idx int)
 	MultiSelect bool // enable Ctrl/Shift multi-row selection
 
@@ -177,7 +181,115 @@ func NewListBox(items []string) *ListBox {
 // list, the only region either can change.
 func (l *ListBox) initSelected(v int) {
 	l.selectedRow = mvvm.NewObservable(v)
-	l.selectedRow.Subscribe(func(int) { l.MarkDirty() })
+	l.selPrev = v
+	l.selectedRow.Subscribe(func(n int) {
+		// Only the row the cursor left and the row it reached change on screen.
+		// A move that scrolls reports the whole list through the scroll observable.
+		old := l.selPrev
+		l.selPrev = n
+		l.markItemRow(old)
+		l.markItemRow(n)
+	})
+}
+
+// maxRowReports is how many changed rows a selection edit reports one by one;
+// past it the whole list is reported (the host unions them into one rectangle
+// anyway, so many small reports buy nothing).
+const maxRowReports = 8
+
+// itemVisualRow maps a selectable item index to its visual row (the row index
+// the scroll window counts in), or -1 when i is not a listed item. In sectioned
+// mode each section's header row above it is counted, with no allocation.
+func (l *ListBox) itemVisualRow(i int) int {
+	if i < 0 {
+		return -1
+	}
+	if !l.sectioned() {
+		if i >= len(l.Items) {
+			return -1
+		}
+		return i
+	}
+	v := 0
+	for s := range l.Sections {
+		sec := &l.Sections[s]
+		if sec.Title != "" {
+			v++
+		}
+		if i < len(sec.Items) {
+			return v + i
+		}
+		i -= len(sec.Items)
+		v += len(sec.Items)
+	}
+	return -1
+}
+
+// rowRect is the widget-local rectangle Draw fills for visual row v, and false
+// when v is outside the scroll window (nothing of it is on screen). It mirrors
+// Draw: the full content width, minus the scrollbar gutter while overflowing,
+// and the last row cut at the bottom edge.
+func (l *ListBox) rowRect(v int) (Rect, bool) {
+	vr := l.visibleRows()
+	rel := v - l.clampedScrollRow()
+	if v < 0 || vr <= 0 || rel < 0 || rel >= vr {
+		return Rect{}, false
+	}
+	b := l.Bounds()
+	rh := l.rowHeight()
+	w := b.W
+	if l.rowCount() > vr {
+		w -= scrollGutter()
+	}
+	y := rel * rh
+	h := min(rh, b.H-y)
+	if w <= 0 || h <= 0 {
+		return Rect{}, false
+	}
+	return Rect{X: 0, Y: y, W: w, H: h}, true
+}
+
+// markItemRow reports the row of item i damaged, when it is on screen.
+func (l *ListBox) markItemRow(i int) {
+	if l.DamageSink() == nil {
+		return
+	}
+	if r, ok := l.rowRect(l.itemVisualRow(i)); ok {
+		l.MarkDirtyRect(r)
+	}
+}
+
+// markSelectionDiff reports the rows whose membership in the selection set
+// differs between before and after, or the whole list when there are many.
+func (l *ListBox) markSelectionDiff(before, after map[int]bool) {
+	if l.DamageSink() == nil {
+		return
+	}
+	n := 0
+	for i := range before {
+		if !after[i] {
+			n++
+		}
+	}
+	for i := range after {
+		if !before[i] {
+			n++
+		}
+	}
+	if n > maxRowReports {
+		l.MarkDirty()
+		return
+	}
+	for i := range before {
+		if !after[i] {
+			l.markItemRow(i)
+		}
+	}
+	for i := range after {
+		if !before[i] {
+			l.markItemRow(i)
+		}
+	}
 }
 
 func (l *ListBox) initScroll() {
@@ -680,9 +792,10 @@ func (l *ListBox) SelectAll() {
 	for i := 0; i < n; i++ {
 		set[i] = true
 	}
+	old := l.selected
 	l.selected = set
 	l.extendTo = -1
-	l.MarkDirty()
+	l.markSelectionDiff(old, set)
 }
 
 // activateCursor fires the same selection + OnActivate a plain click on the
@@ -978,15 +1091,17 @@ func (l *ListBox) SetSelection(indices ...int) {
 		}
 		set[i] = true
 	}
+	old := l.selected
 	l.selected = set
-	l.MarkDirty()
+	l.markSelectionDiff(old, set)
 }
 
 // ClearSelection empties the selection set. Selected (the
 // anchor/cursor row) is left untouched.
 func (l *ListBox) ClearSelection() {
+	old := l.selected
 	l.selected = nil
-	l.MarkDirty()
+	l.markSelectionDiff(old, nil)
 }
 
 // ToggleSelect flips row i's membership in the selection set.
@@ -1003,7 +1118,7 @@ func (l *ListBox) ToggleSelect(i int) {
 	} else {
 		l.selected[i] = true
 	}
-	l.MarkDirty()
+	l.markItemRow(i)
 }
 
 // SelectRange selects the inclusive range of rows between a and b
@@ -1024,8 +1139,9 @@ func (l *ListBox) SelectRange(a, b int) {
 	for i := a; i <= b; i++ {
 		set[i] = true
 	}
+	old := l.selected
 	l.selected = set
-	l.MarkDirty()
+	l.markSelectionDiff(old, set)
 }
 
 // --- Sectioned navigation lists -----------------------------------------
