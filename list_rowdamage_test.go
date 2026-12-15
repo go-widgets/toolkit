@@ -241,6 +241,20 @@ func TestListBoxRowDamageWithoutSinkIsQuiet(t *testing.T) {
 	l.ToggleSelect(1)
 	l.SelectAll()
 	l.ClearSelection()
+	if _, ok := l.rowRect(0); ok {
+		t.Fatal("an unhosted list computed a row rectangle")
+	}
+	two := map[int]bool{1: true, 2: true}
+	if n := l.changedRows(two, nil); n != 0 {
+		t.Fatalf("an unhosted list counted %d changed rows", n)
+	}
+	l.SetDamageSink(discardSink{})
+	if n := l.changedRows(two, map[int]bool{2: true, 3: true}); n != 2 {
+		t.Fatalf("hosted: %d changed rows, want 2", n)
+	}
+	if _, ok := l.rowRect(0); !ok {
+		t.Fatal("a hosted list has no rectangle for its first row")
+	}
 }
 
 // An arrow key allocates nothing: the report is a plain rectangle.

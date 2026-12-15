@@ -230,6 +230,9 @@ func (l *ListBox) itemVisualRow(i int) int {
 // Draw: the full content width, minus the scrollbar gutter while overflowing,
 // and the last row cut at the bottom edge.
 func (l *ListBox) rowRect(v int) (Rect, bool) {
+	if l.DamageSink() == nil { // nobody to tell, so no rectangle to compute
+		return Rect{}, false
+	}
 	vr := l.visibleRows()
 	rel := v - l.clampedScrollRow()
 	if v < 0 || vr <= 0 || rel < 0 || rel >= vr {
@@ -259,18 +262,7 @@ func (l *ListBox) markItemRow(i int) {
 // markSelectionDiff reports the rows whose membership in the selection set
 // differs between before and after, or the whole list when there are many.
 func (l *ListBox) markSelectionDiff(before, after map[int]bool) {
-	n := 0
-	for i := range before {
-		if !after[i] {
-			n++
-		}
-	}
-	for i := range after {
-		if !before[i] {
-			n++
-		}
-	}
-	if n > maxRowReports {
+	if l.changedRows(before, after) > maxRowReports {
 		l.MarkDirty()
 		return
 	}
@@ -284,6 +276,26 @@ func (l *ListBox) markSelectionDiff(before, after map[int]bool) {
 			l.markItemRow(i)
 		}
 	}
+}
+
+// changedRows counts the rows whose membership differs between before and
+// after; an unhosted list counts none, as it has nobody to report to.
+func (l *ListBox) changedRows(before, after map[int]bool) int {
+	if l.DamageSink() == nil {
+		return 0
+	}
+	n := 0
+	for i := range before {
+		if !after[i] {
+			n++
+		}
+	}
+	for i := range after {
+		if !before[i] {
+			n++
+		}
+	}
+	return n
 }
 
 func (l *ListBox) initScroll() {
