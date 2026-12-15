@@ -126,6 +126,11 @@ func TestEntryCaretFallsBackToTheWholeField(t *testing.T) {
 			e, s, _, _ := caretEntry("abc", 200)
 			return e, s
 		}, func(e *Entry) { e.SetPreedit(Preedit{Text: "ni"}) }},
+		{"blink during composition", func() (*Entry, *recSink) {
+			e, s, _, _ := caretEntry("abc", 200)
+			e.SetPreedit(Preedit{Text: "ni"}) // not drawn yet: the old stroke is still remembered
+			return e, s
+		}, func(e *Entry) { e.SetCaretVisible(false) }},
 		{"typing", func() (*Entry, *recSink) {
 			e, s, _, _ := caretEntry("abc", 200)
 			return e, s
