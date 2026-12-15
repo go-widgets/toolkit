@@ -65,6 +65,15 @@ type Entry struct {
 	// start). Text is clipped to the field, so a value wider than the field no
 	// longer spills past its border.
 	scrollX int
+	// caretHidden suppresses the caret while true, even when focused: the seam a
+	// host blinks it through (see SetCaretVisible). Zero value keeps it visible.
+	caretHidden bool
+	// caret is the stroke rectangle (local coordinates, the zero Rect when none)
+	// the last Draw or caret report left painted; caretKnown is false until a
+	// Draw has seen the field, and after a draw that cannot be described by one
+	// stroke (an IME preview), so the next caret change reports the whole field.
+	caret      Rect
+	caretKnown bool
 }
 
 // entryPadX is the left inset in LOGICAL pixels between the field border and the
@@ -196,6 +205,7 @@ func (e *Entry) Draw(p painter.Painter, theme *Theme) {
 	if canClip {
 		clr.PushClip(Rect{X: r.X + pad, Y: r.Y, W: innerW, H: r.H})
 	}
+	e.caret, e.caretKnown = Rect{}, comp == ""
 	if shown == "" && comp == "" && e.Placeholder != "" {
 		e.drawText(p, r.X+pad, textY, e.Placeholder, theme.SurfaceAlt)
 	} else {
@@ -221,8 +231,17 @@ func (e *Entry) Draw(p painter.Painter, theme *Theme) {
 				cx = -1 // the input method shows no caret of its own
 			}
 		}
-		if cx >= 0 {
+		if cx >= 0 && !e.caretHidden {
 			fillRect(p, cx, textY-1, 1, e.glyphHeight()+2, theme.OnSurface)
+			if comp == "" {
+				e.caret = e.caretStrokeRect(cx - r.X)
+				if e.caret != e.caretStrokeBox(cx-r.X) {
+					// Part of the stroke was painted outside the text area, where
+					// a painter that does not clip leaves it: the remembered rect
+					// does not cover it, so the next change reports the whole field.
+					e.caretKnown = false
+				}
+			}
 		}
 	}
 	if canClip {
@@ -237,18 +256,23 @@ func (e *Entry) Draw(p painter.Painter, theme *Theme) {
 // whose text fits, reads from the start (offset 0); a focused field follows the
 // caret, revealing the tail when it runs off the right and the head when it comes
 // back to the left.
+//
+// The caret is a 1 px column drawn AT caretW-s, so the viewport it must stay in is
+// innerW-1 wide: a caret on column innerW would sit in the padding, outside the
+// clip the text is drawn in.
 func clampEntryScroll(cur, caretW, totalW, innerW int, focused bool) int {
-	if innerW <= 0 || totalW <= innerW || !focused {
+	v := innerW - 1
+	if v <= 0 || totalW <= v || !focused {
 		return 0
 	}
 	s := cur
 	if caretW-s < 0 { // caret fell off the left: pin it to the left edge
 		s = caretW
 	}
-	if caretW-s > innerW { // caret ran off the right: pin it to the right edge
-		s = caretW - innerW
+	if caretW-s > v { // caret ran off the right: pin it to the right edge
+		s = caretW - v
 	}
-	if m := totalW - innerW; s > m { // never scroll past the text's end
+	if m := totalW - v; s > m { // never scroll past the text's end
 		s = m
 	}
 	if s < 0 {
@@ -284,8 +308,14 @@ func (b *Base) caretIndexAt(shown string, localX int) int {
 func (e *Entry) OnEvent(ev Event) {
 	focused, cursor, comp := e.focused, e.cursor, e.composition
 	e.onEvent(ev)
-	if e.focused != focused || e.cursor != cursor || e.composition != comp {
-		e.MarkDirty() // a text change reports itself through the Text() observable
+	switch {
+	case e.focused != focused || e.composition != comp:
+		// the border colour, the ring or the IME preview changed: the field
+		e.MarkDirty()
+	case e.cursor != cursor:
+		// only the caret stroke moved (a text change reports itself, whole,
+		// through the Text() observable)
+		e.reportCaretChange(false)
 	}
 }
 
