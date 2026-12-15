@@ -63,9 +63,14 @@ func (e *Entry) caretNow() (rect Rect, ok bool) {
 	if !e.focused || e.caretHidden {
 		return Rect{}, true
 	}
-	// A stroke clipped by the text area never gets here with a known caret: Draw
-	// leaves caretKnown false for it, and only Draw sets it.
-	return e.caretStrokeRect(pad - scroll + caretW), true
+	cx := pad - scroll + caretW
+	st := e.caretStrokeRect(cx)
+	if st != e.caretStrokeBox(cx) {
+		// Part of the stroke falls outside the text area: a painter that does
+		// not clip paints it there, where the clipped rect would not cover it.
+		return Rect{}, false
+	}
+	return st, true
 }
 
 // reportCaretChange damages what a change that only touches the caret stroke
