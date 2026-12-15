@@ -262,7 +262,9 @@ func (l *ListBox) markItemRow(i int) {
 // markSelectionDiff reports the rows whose membership in the selection set
 // differs between before and after, or the whole list when there are many.
 func (l *ListBox) markSelectionDiff(before, after map[int]bool) {
-	if l.changedRows(before, after) > maxRowReports {
+	// An unhosted list walks nothing: both sets read as empty.
+	before, after = l.reportable(before), l.reportable(after)
+	if changedRows(before, after) > maxRowReports {
 		l.MarkDirty()
 		return
 	}
@@ -278,21 +280,34 @@ func (l *ListBox) markSelectionDiff(before, after map[int]bool) {
 	}
 }
 
-// changedRows counts the rows whose membership differs between before and
-// after; an unhosted list counts none, as it has nobody to report to.
-func (l *ListBox) changedRows(before, after map[int]bool) int {
+// reportable is set itself when the list has a sink to report to, and nil
+// (nothing to walk) when it has not.
+func (l *ListBox) reportable(set map[int]bool) map[int]bool {
 	if l.DamageSink() == nil {
-		return 0
+		return nil
 	}
+	return set
+}
+
+// changedRows counts the rows whose membership differs between before and
+// after, stopping once the count passes maxRowReports (the caller only asks
+// whether it did).
+func changedRows(before, after map[int]bool) int {
 	n := 0
 	for i := range before {
 		if !after[i] {
 			n++
+			if n > maxRowReports {
+				return n
+			}
 		}
 	}
 	for i := range after {
 		if !before[i] {
 			n++
+			if n > maxRowReports {
+				return n
+			}
 		}
 	}
 	return n

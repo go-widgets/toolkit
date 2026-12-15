@@ -443,7 +443,11 @@ calling `Scene.Invalidate`:
   drag-and-drop indicator repaint without a caller-side `Invalidate`. An arrow
   key, a click or a multi-select edit that does not scroll damages only the rows
   whose highlight changed (the old and the new one), not the whole list; a move
-  that scrolls still repaints it all.
+  that scrolls, or a multi-select edit that changes more than 8 rows, still
+  repaints it all. Row rectangles are computed from the current `Items`, so a
+  host that edits `Items` in place must call `MarkDirty()` (or
+  `Scene.Invalidate`) itself: a later selection change no longer repaints rows
+  it did not touch.
 - **`TextView`** now reports its own damage: edits, selection, scroll, focus, IME
   preview, annotations, minimap marks and font. A caret move or blink damages
   only the two caret cells (the whole view when a `RowBackground` is set).

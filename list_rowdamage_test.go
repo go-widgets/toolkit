@@ -245,12 +245,26 @@ func TestListBoxRowDamageWithoutSinkIsQuiet(t *testing.T) {
 		t.Fatal("an unhosted list computed a row rectangle")
 	}
 	two := map[int]bool{1: true, 2: true}
-	if n := l.changedRows(two, nil); n != 0 {
-		t.Fatalf("an unhosted list counted %d changed rows", n)
+	if got := l.reportable(two); got != nil {
+		t.Fatalf("an unhosted list offered %v to walk", got)
 	}
 	l.SetDamageSink(discardSink{})
-	if n := l.changedRows(two, map[int]bool{2: true, 3: true}); n != 2 {
-		t.Fatalf("hosted: %d changed rows, want 2", n)
+	if got := l.reportable(two); len(got) != 2 {
+		t.Fatalf("a hosted list offered %v, want its set", got)
+	}
+	if n := changedRows(two, map[int]bool{2: true, 3: true}); n != 2 {
+		t.Fatalf("%d changed rows, want 2", n)
+	}
+	// The count stops one past the threshold, from either side.
+	big := map[int]bool{}
+	for i := 0; i < 50; i++ {
+		big[i] = true
+	}
+	if n := changedRows(big, nil); n != maxRowReports+1 {
+		t.Fatalf("removals counted %d, want %d", n, maxRowReports+1)
+	}
+	if n := changedRows(nil, big); n != maxRowReports+1 {
+		t.Fatalf("additions counted %d, want %d", n, maxRowReports+1)
 	}
 	if _, ok := l.rowRect(0); !ok {
 		t.Fatal("a hosted list has no rectangle for its first row")
