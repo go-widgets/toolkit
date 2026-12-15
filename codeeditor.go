@@ -147,6 +147,7 @@ func NewCodeEditor(initial string) *CodeEditor {
 	// installed a RowBackground of its own, which repaints the whole view.
 	c.TextView.caretBand = c.rowBackground
 	c.TextView.bandOnCaret = func() bool { return c.HighlightCurrentLine }
+	c.TextView.overlayOnCaret = c.CompletionActive
 	return c
 }
 

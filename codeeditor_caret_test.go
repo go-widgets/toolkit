@@ -176,6 +176,43 @@ func TestCodeEditorCaretMoveFallsBackToTheWholeView(t *testing.T) {
 	}
 }
 
+// The completion popup is placed from the caret line. Moving the caret from
+// code (the popup stays open) must repaint where the popup was.
+func TestCodeEditorCaretMoveWithCompletionOpenRepaints(t *testing.T) {
+	v := newCECaretView(true, true, 80, 40)
+	c := v.c
+	src := &staticSource{items: latexItems()}
+	c.CompletionSource = src.fn
+	c.CompletionWordChar = backslashWord
+	typeString(c, "\\s")
+	if !c.CompletionActive() {
+		t.Fatal("fixture: the popup did not open")
+	}
+	th := DefaultLight()
+	clear(v.buf)
+	c.Draw(v.p, th)
+	v.s.got = nil
+	c.CursorLine().Set(5)
+	before := append([]byte(nil), v.buf...)
+	clear(v.buf)
+	c.Draw(v.p, th)
+	after := append([]byte(nil), v.buf...)
+	got := before
+	b := c.Bounds()
+	for _, r := range v.s.got {
+		r = v.clamped(r)
+		for y := b.Y + r.Y; y < b.Y+r.Y+r.H; y++ {
+			for x := b.X + r.X; x < b.X+r.X+r.W; x++ {
+				i := 4 * (y*v.cw + x)
+				copy(got[i:i+4], after[i:i+4])
+			}
+		}
+	}
+	if !bytes.Equal(got, after) {
+		t.Fatalf("damaged-only repaint differs from a full repaint (reported %v)", v.s.got)
+	}
+}
+
 // A host that installs its own RowBackground on a CodeEditor (a diff view that
 // shades the row after the caret) is opaque to the view: a caret move must
 // repaint everything it may shade, so damaged-only pixels equal a full repaint.

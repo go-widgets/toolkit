@@ -41,7 +41,8 @@ func (t *TextView) rowBandRect(i int) Rect {
 func (t *TextView) caretMoved() {
 	line, col := t.CursorLine().Get(), t.CursorCol().Get()
 	switch {
-	case t.composition != "" || t.RowBackground != nil:
+	case t.composition != "" || t.RowBackground != nil ||
+		(t.overlayOnCaret != nil && t.overlayOnCaret()):
 		t.MarkDirty()
 	default:
 		if t.caretBand != nil && t.bandOnCaret() && line != t.dmgLine {

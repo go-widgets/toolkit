@@ -141,6 +141,11 @@ type TextView struct {
 	caretBand   func(lineIndex int) (RGBA, bool)
 	bandOnCaret func() bool
 
+	// overlayOnCaret, when non-nil and true, says an overlay positioned from the
+	// caret (the CodeEditor's completion popup) is showing: a caret move then
+	// repaints the whole view, so the overlay's old place is not left stale.
+	overlayOnCaret func() bool
+
 	// undo/redo hold point-in-time snapshots taken before each
 	// mutating edit (see pushUndo). Ports the go-widgets/tui
 	// TextEditor's undo model: one snapshot per mutation (no
