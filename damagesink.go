@@ -57,7 +57,7 @@ type Damager struct{ sink DamageSink }
 // widget that embeds Damager a [DamageReporter].
 func (d *Damager) SetDamageSink(s DamageSink) {
 	if s != nil {
-		if v := reflect.ValueOf(s); v.Kind() == reflect.Pointer && v.IsNil() {
+		if isNilPointer(s) {
 			s = nil
 		}
 	}
@@ -85,6 +85,12 @@ func (d *Damager) MarkDirtyRect(r Rect) {
 	}
 }
 
+// isNilPointer reports whether v, a non-nil interface, wraps a nil pointer.
+func isNilPointer(v any) bool {
+	rv := reflect.ValueOf(v)
+	return rv.Kind() == reflect.Pointer && rv.IsNil()
+}
+
 // OffsetSink is the sink a composite hands to ONE of its self-reporting
 // sub-widgets. It moves the sub-widget's report into the composite's own
 // coordinates (adding the offset of Child.Bounds() from Parent.Bounds()) and
@@ -95,6 +101,14 @@ func (d *Damager) MarkDirtyRect(r Rect) {
 // rectangle BEFORE the offset is added: offset on its own would turn it into a
 // non-zero origin with no size, which a scene drops. A sub-widget with no size
 // yet reports the whole composite.
+//
+// The zero value is "not hosted", like a zero [Damager]: a nil Parent (an
+// untyped nil or a typed nil pointer) makes Damage a no-op, and a nil Child
+// (same two forms) reports the whole composite, as for a sub-widget with no
+// size. OffsetSink itself allocates nothing in either case (the parent's sink
+// may, when it receives the whole-composite report). Like [Damager.SetDamageSink]
+// it recognises a nil interface and a nil pointer; a nil value of another kind
+// (a map or func type with methods) is not handled.
 type OffsetSink struct {
 	Parent interface {
 		DamageReporter
@@ -105,8 +119,15 @@ type OffsetSink struct {
 
 // Damage implements [DamageSink].
 func (o OffsetSink) Damage(r Rect) {
+	if o.Parent == nil || isNilPointer(o.Parent) {
+		return
+	}
 	dst := o.Parent.DamageSink()
 	if dst == nil {
+		return
+	}
+	if o.Child == nil || isNilPointer(o.Child) {
+		dst.Damage(Rect{})
 		return
 	}
 	pb, cb := o.Parent.Bounds(), o.Child.Bounds()

@@ -472,7 +472,10 @@ moves the sub-widget's report into the composite's coordinates and turns the
 zero Rect ("the whole sub-widget") into the sub-widget's full rectangle first
 (a bare offset would turn it into a size-less rectangle that the scene drops).
 Handing the scene's sink to every sub-widget would report their rectangles in
-the wrong coordinate space.
+the wrong coordinate space. The zero `OffsetSink{}` is "not hosted", like a
+zero `Damager`: a nil `Parent` makes `Damage` a no-op and a nil `Child` reports
+the whole composite. A nil interface and a nil pointer are both handled (as in
+`SetDamageSink`); a nil map or func value of a type with methods is not.
 
 `SetDamageSink` normalises only a typed nil POINTER (`(*T)(nil)` wrapped in the
 interface) to "no sink". A nil map, slice, func or channel wrapped in a sink
