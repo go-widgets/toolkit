@@ -235,6 +235,12 @@ func (e *Entry) Draw(p painter.Painter, theme *Theme) {
 			fillRect(p, cx, textY-1, 1, e.glyphHeight()+2, theme.OnSurface)
 			if comp == "" {
 				e.caret = e.caretStrokeRect(cx - r.X)
+				if e.caret != e.caretStrokeBox(cx-r.X) {
+					// Part of the stroke was painted outside the text area, where
+					// a painter that does not clip leaves it: the remembered rect
+					// does not cover it, so the next change reports the whole field.
+					e.caretKnown = false
+				}
 			}
 		}
 	}

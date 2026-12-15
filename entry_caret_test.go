@@ -231,5 +231,7 @@ func TestEntryCaretMoveAllocs(t *testing.T) {
 			e.OnEvent(caretKey("ArrowRight"))
 		}
 	})
-	t.Logf("caret move: %.1f allocs/op", got)
+	if got != 0 {
+		t.Fatalf("caret move: %.1f allocs/op, want 0", got)
+	}
 }

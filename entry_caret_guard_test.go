@@ -73,9 +73,75 @@ func TestEntryCaretMoveAcrossAZeroWidthMarkReportsNothing(t *testing.T) {
 // noClip hides the painter's Clipper, as a backend without clipping does.
 type noClip struct{ painter.Painter }
 
+// damageOnlyEqualsFullRepaint hides the caret of e (already drawn once into buf
+// through p), then checks that repainting only the reported rects gives the
+// pixels of a full repaint.
+func damageOnlyEqualsFullRepaint(t *testing.T, e *Entry, buf []byte, p painter.Painter, ch int, act func()) {
+	t.Helper()
+	th := DefaultLight()
+	s := &recSink{}
+	e.SetDamageSink(s)
+	before := append([]byte(nil), buf...)
+	act()
+	if len(s.got) == 0 {
+		t.Fatal("the change reported nothing")
+	}
+	clear(buf)
+	e.Draw(p, th)
+	after := append([]byte(nil), buf...)
+	b := e.Bounds()
+	// Compare the field itself: a narrow field's text overflows it, unchanged.
+	for y := 0; y < ch; y++ {
+		for x := 0; x < caretCanvasW; x++ {
+			if x >= b.X && x < b.X+b.W && y >= b.Y && y < b.Y+b.H {
+				continue
+			}
+			i := 4 * (y*caretCanvasW + x)
+			copy(before[i:i+4], after[i:i+4])
+		}
+	}
+	for _, r := range s.got {
+		if r == (Rect{}) {
+			r = Rect{W: b.W, H: b.H} // the zero Rect is the whole widget
+		}
+		for y := b.Y + r.Y; y < b.Y+r.Y+r.H; y++ {
+			for x := b.X + r.X; x < b.X+r.X+r.W; x++ {
+				i := 4 * (y*caretCanvasW + x)
+				copy(before[i:i+4], after[i:i+4])
+			}
+		}
+	}
+	if !bytes.Equal(before, after) {
+		t.Fatalf("repainting only %v differs from a full repaint", s.got)
+	}
+}
+
+// A field too narrow for any text area (W <= 2*pad), drawn by a painter that
+// does not clip, still paints its caret on the padding: a blink or a move must
+// report it.
+func TestEntryCaretInANarrowFieldWithoutClippingBlinksAndMoves(t *testing.T) {
+	for _, tc := range []struct {
+		name, text string
+		act        func(e *Entry)
+	}{
+		{"blink", "", func(e *Entry) { e.SetCaretVisible(false) }},
+		{"home", "abcdef", func(e *Entry) { e.OnEvent(caretKey("Home")) }},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			e := NewEntry(tc.text)
+			e.SetBounds(Rect{X: 5, Y: 5, W: 8, H: caretCanvasH})
+			e.SetFocused(true)
+			buf := make([]byte, 4*caretCanvasW*(caretCanvasH+10))
+			p := noClip{painter.NewPixelPainter(buf, caretCanvasW, caretCanvasH+10)}
+			e.Draw(p, DefaultLight())
+			damageOnlyEqualsFullRepaint(t, e, buf, p, caretCanvasH+10, func() { tc.act(e) })
+		})
+	}
+}
+
 // At the scrolled end of a long value the caret stays inside the text area: it
 // is reported, and hiding it repaints to the pixels of a full repaint, with a
-// clipping painter and without one.
+// clipping painter and without one, in a wide and in a very narrow field.
 func TestEntryCaretAtScrolledEndBlinksToTheSamePixels(t *testing.T) {
 	long := "https://sources.mesocentre.plateau-de-saclay.net/go-tex/examples.git"
 	for name, wrap := range map[string]func(painter.Painter) painter.Painter{
@@ -97,28 +163,26 @@ func TestEntryCaretAtScrolledEndBlinksToTheSamePixels(t *testing.T) {
 			if e.caret == (Rect{}) || e.caret.X >= e.Bounds().W-pad {
 				t.Fatalf("caret stroke %v not inside the text area", e.caret)
 			}
-			s := &recSink{}
-			e.SetDamageSink(s)
-			before := append([]byte(nil), buf...)
-			e.SetCaretVisible(false)
-			if len(s.got) == 0 {
-				t.Fatal("hiding the caret reported nothing")
-			}
-			clear(buf)
-			e.Draw(p, th)
-			after := append([]byte(nil), buf...)
-			b := e.Bounds()
-			for _, r := range s.got {
-				for y := b.Y + r.Y; y < b.Y+r.Y+r.H; y++ {
-					for x := b.X + r.X; x < b.X+r.X+r.W; x++ {
-						i := 4 * (y*caretCanvasW + x)
-						copy(before[i:i+4], after[i:i+4])
-					}
-				}
-			}
-			if !bytes.Equal(before, after) {
-				t.Fatalf("repainting only %v differs from a full repaint", s.got)
-			}
+			damageOnlyEqualsFullRepaint(t, e, buf, p, caretCanvasH, func() { e.SetCaretVisible(false) })
+		})
+	}
+}
+
+// The same blink in a field whose text area is empty (W = 2*pad), with a
+// clipping and a non-clipping painter.
+func TestEntryCaretBlinkInAnEmptyTextAreaMatchesAFullRepaint(t *testing.T) {
+	for name, wrap := range map[string]func(painter.Painter) painter.Painter{
+		"clipping":     func(p painter.Painter) painter.Painter { return p },
+		"not clipping": func(p painter.Painter) painter.Painter { return noClip{p} },
+	} {
+		t.Run(name, func(t *testing.T) {
+			e := NewEntry("abcdef")
+			e.SetBounds(Rect{X: 10, Y: 0, W: 8, H: caretCanvasH})
+			e.SetFocused(true)
+			buf := make([]byte, 4*caretCanvasW*caretCanvasH)
+			p := wrap(painter.NewPixelPainter(buf, caretCanvasW, caretCanvasH))
+			e.Draw(p, DefaultLight())
+			damageOnlyEqualsFullRepaint(t, e, buf, p, caretCanvasH, func() { e.SetCaretVisible(false) })
 		})
 	}
 }

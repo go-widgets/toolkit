@@ -13,7 +13,8 @@ func (e *Entry) CaretVisible() bool { return !e.caretHidden }
 // SetCaretVisible shows or hides the insertion caret without disturbing focus,
 // text or an IME preview. A host blinks the caret by toggling this on a timer;
 // setting it back to true (e.g. on a keystroke) makes the caret solid again.
-// Only the caret's own column is reported, as TextView does.
+// A hidden caret stays hidden across focus changes: the host calls
+// SetCaretVisible(true) when focus returns. Only the caret's own column is reported, as TextView does.
 func (e *Entry) SetCaretVisible(v bool) {
 	if e.caretHidden != v {
 		return // already in that state: nothing to repaint
@@ -32,9 +33,13 @@ func (e *Entry) SetCaretVisible(v bool) {
 func (e *Entry) caretStrokeRect(cx int) Rect {
 	r := e.Bounds()
 	pad := scaled(entryPadX)
+	return intersectRect(e.caretStrokeBox(cx), Rect{X: pad, Y: 0, W: r.W - 2*pad, H: r.H})
+}
+
+// caretStrokeBox is the unclipped caret stroke at local x cx.
+func (e *Entry) caretStrokeBox(cx int) Rect {
 	gh := e.glyphHeight()
-	stroke := Rect{X: cx, Y: (r.H-gh)/2 - 1, W: 1, H: gh + 2}
-	return intersectRect(stroke, Rect{X: pad, Y: 0, W: r.W - 2*pad, H: r.H})
+	return Rect{X: cx, Y: (e.Bounds().H-gh)/2 - 1, W: 1, H: gh + 2}
 }
 
 // caretNow is where Draw would paint the caret stroke for the CURRENT state, in
@@ -58,7 +63,14 @@ func (e *Entry) caretNow() (rect Rect, ok bool) {
 	if !e.focused || e.caretHidden {
 		return Rect{}, true
 	}
-	return e.caretStrokeRect(pad - scroll + caretW), true
+	cx := pad - scroll + caretW
+	st := e.caretStrokeRect(cx)
+	if st != e.caretStrokeBox(cx) {
+		// Part of the stroke falls outside the text area: a painter that does
+		// not clip paints it there, where the clipped rect would not cover it.
+		return Rect{}, false
+	}
+	return st, true
 }
 
 // reportCaretChange damages what a change that only touches the caret stroke
