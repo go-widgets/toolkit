@@ -443,7 +443,8 @@ calling `Scene.Invalidate`:
   drag-and-drop indicator repaint without a caller-side `Invalidate`.
 - **`TextView`** now reports its own damage: edits, selection, scroll, focus, IME
   preview, annotations, minimap marks and font. A caret move or blink damages
-  only the two caret cells (the whole view when a `RowBackground` is set).
+  only the two caret cells (the whole view when a `RowBackground` is set; the
+  `CodeEditor` below adds its two current-line bands).
 - **`virtual.VirtualList`** now reports its own damage: wheel and programmatic
   scrolling, and every change to its model.
 - **`virtual.VirtualGrid`** reports its own damage too: scrolling through
@@ -455,8 +456,15 @@ calling `Scene.Invalidate`:
   cell it left and the cell it reached (`CellRect(i)` gives the local rectangle).
 - **`CodeEditor`** reports the rest of its own damage: match highlights, the
   current-match band and the completion popup (open, close, selection, scroll,
-  refresh). A caret move repaints the whole view, since the current-line band
-  moves. Keep the popup inside the editor bounds: an overlay drawn outside them
+  refresh). A caret move that does not scroll damages only the band of the line
+  it left, the band of the line it reached (while `HighlightCurrentLine` is on)
+  and the two caret cells: about 5 % of an 80x40 view instead of all of it.
+  A `RowBackground` of your own on a CodeEditor paints over the band and makes
+  a move repaint the whole view, as does a caret move while the completion
+  popup is open. Behaviour change: `CodeEditor.RowBackground`
+  is now nil by default (the band uses a private hook), so a host that wraps it
+  (`prev := c.RowBackground; ...prev(i)`) must nil-check `prev`, and setting it
+  to nil no longer hides the band: set `HighlightCurrentLine = false`. Keep the popup inside the editor bounds: an overlay drawn outside them
   is not damaged outside them.
 
 Rules: every call comes from the UI thread (the one that renders); embed ONE

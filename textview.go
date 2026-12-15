@@ -133,6 +133,19 @@ type TextView struct {
 	// next caret move damages it (to erase the old caret) along with the new one.
 	dmgLine, dmgCol int
 
+	// caretBand, when non-nil, paints a band only behind the caret's line, under
+	// RowBackground. bandOnCaret says whether it is on: a caret move then damages
+	// two bands instead of the whole view. It is private so that the exported
+	// RowBackground stays the host's own, opaque hook (a move repaints the whole
+	// view while one is set).
+	caretBand   func(lineIndex int) (RGBA, bool)
+	bandOnCaret func() bool
+
+	// overlayOnCaret, when non-nil and true, says an overlay positioned from the
+	// caret (the CodeEditor's completion popup) is showing: a caret move then
+	// repaints the whole view, so the overlay's old place is not left stale.
+	overlayOnCaret func() bool
+
 	// undo/redo hold point-in-time snapshots taken before each
 	// mutating edit (see pushUndo). Ports the go-widgets/tui
 	// TextEditor's undo model: one snapshot per mutation (no
@@ -530,6 +543,11 @@ func (t *TextView) Draw(p painter.Painter, theme *Theme) {
 	// text area: two clip pushes per frame instead of per row, and A/C never
 	// overlap B/D so the picture is the same.
 	rowA := func(i, y int) {
+		if t.caretBand != nil {
+			if bg, ok := t.caretBand(i); ok {
+				fillRect(p, r.X+1, y-lineGap()/2, r.W-2, lineH, bg)
+			}
+		}
 		if t.RowBackground != nil {
 			if bg, ok := t.RowBackground(i); ok {
 				fillRect(p, r.X+1, y-lineGap()/2, r.W-2, lineH, bg)

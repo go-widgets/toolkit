@@ -82,26 +82,6 @@ func TestCodeEditorReportsEachKindOfChange(t *testing.T) {
 	}
 }
 
-// A caret move under the current-line band repaints the whole view, because the
-// band moves with it; a TextView's two-cell report would leave the old band.
-func TestCodeEditorCaretMoveDamagesWholeView(t *testing.T) {
-	c := NewCodeEditor("a\nb")
-	c.SetBounds(Rect{X: 0, Y: 0, W: 100, H: 60})
-	c.SetFocused(true)
-	s := &recSink{}
-	c.SetDamageSink(s)
-	c.OnEvent(Event{Kind: EventKeyDown, Code: "ArrowDown"})
-	whole := false
-	for _, r := range s.got {
-		if r == (Rect{}) {
-			whole = true
-		}
-	}
-	if !whole {
-		t.Fatalf("reported %v, want the whole view", s.got)
-	}
-}
-
 // Closing a popup that is not open, and typing with no source, report nothing.
 func TestCodeEditorQuietReportsNothing(t *testing.T) {
 	c := NewCodeEditor("")
