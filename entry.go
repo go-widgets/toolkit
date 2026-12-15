@@ -250,18 +250,23 @@ func (e *Entry) Draw(p painter.Painter, theme *Theme) {
 // whose text fits, reads from the start (offset 0); a focused field follows the
 // caret, revealing the tail when it runs off the right and the head when it comes
 // back to the left.
+//
+// The caret is a 1 px column drawn AT caretW-s, so the viewport it must stay in is
+// innerW-1 wide: a caret on column innerW would sit in the padding, outside the
+// clip the text is drawn in.
 func clampEntryScroll(cur, caretW, totalW, innerW int, focused bool) int {
-	if innerW <= 0 || totalW <= innerW || !focused {
+	v := innerW - 1
+	if v <= 0 || totalW <= v || !focused {
 		return 0
 	}
 	s := cur
 	if caretW-s < 0 { // caret fell off the left: pin it to the left edge
 		s = caretW
 	}
-	if caretW-s > innerW { // caret ran off the right: pin it to the right edge
-		s = caretW - innerW
+	if caretW-s > v { // caret ran off the right: pin it to the right edge
+		s = caretW - v
 	}
-	if m := totalW - innerW; s > m { // never scroll past the text's end
+	if m := totalW - v; s > m { // never scroll past the text's end
 		s = m
 	}
 	if s < 0 {

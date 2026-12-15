@@ -24,10 +24,10 @@ func TestClampEntryScroll(t *testing.T) {
 		{"no room", 0, 100, 200, 0, true, 0},
 		{"fits", 5, 10, 30, 40, true, 0},
 		{"unfocused reads from start", 50, 200, 300, 40, false, 0},
-		{"caret off right pins to right edge", 0, 100, 200, 40, true, 60},
+		{"caret off right pins to right edge", 0, 100, 200, 40, true, 61},
 		{"caret already visible keeps offset", 60, 80, 200, 40, true, 60},
 		{"caret back off left pins to left", 100, 30, 200, 40, true, 30},
-		{"clamp to text end", 500, 195, 200, 40, true, 160},
+		{"clamp to text end", 500, 195, 200, 40, true, 161},
 		{"negative guard", -5, 0, 200, 40, true, 0},
 	} {
 		if got := clampEntryScroll(tc.cur, tc.caretW, tc.totalW, tc.innerW, tc.focused); got != tc.want {
