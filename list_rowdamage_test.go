@@ -121,6 +121,19 @@ func TestListBoxRowRectClipsAndSkipsOffscreen(t *testing.T) {
 	if len(s.got) != 0 {
 		t.Fatalf("off-screen rows reported %v", s.got)
 	}
+	// An index past the items is not a row, even where the window has room.
+	short, ss := damagedListBox(3)
+	short.markItemRow(7)
+	if len(ss.got) != 0 {
+		t.Fatalf("an index past the items reported %v", ss.got)
+	}
+	// A list narrower than its scrollbar has no row to paint.
+	narrow, ns := damagedListBox(40)
+	narrow.SetBounds(Rect{W: scrollGutter(), H: 200})
+	narrow.markItemRow(1)
+	if len(ns.got) != 0 {
+		t.Fatalf("a list as wide as its gutter reported %v", ns.got)
+	}
 	if _, ok := l.rowRect(10); !ok {
 		t.Fatal("the first visible row has no rectangle")
 	}
@@ -176,6 +189,14 @@ func TestListBoxManyChangedRowsReportWholeWidget(t *testing.T) {
 	l.SelectRange(0, maxRowReports) // one more
 	if !reflect.DeepEqual(s.got[len(s.got)-1], Rect{}) {
 		t.Fatalf("%d rows reported %v, want the whole widget", maxRowReports+1, s.got)
+	}
+	// Rows that only leave the selection count too.
+	l.ClearSelection()
+	l.SelectRange(0, maxRowReports)
+	s.got = nil
+	l.ClearSelection()
+	if len(s.got) != 1 || s.got[0] != (Rect{}) {
+		t.Fatalf("clearing %d rows reported %v, want the whole widget", maxRowReports+1, s.got)
 	}
 	s.got = nil
 	l.SelectAll()

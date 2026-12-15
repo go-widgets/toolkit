@@ -251,9 +251,6 @@ func (l *ListBox) rowRect(v int) (Rect, bool) {
 
 // markItemRow reports the row of item i damaged, when it is on screen.
 func (l *ListBox) markItemRow(i int) {
-	if l.DamageSink() == nil {
-		return
-	}
 	if r, ok := l.rowRect(l.itemVisualRow(i)); ok {
 		l.MarkDirtyRect(r)
 	}
@@ -262,9 +259,6 @@ func (l *ListBox) markItemRow(i int) {
 // markSelectionDiff reports the rows whose membership in the selection set
 // differs between before and after, or the whole list when there are many.
 func (l *ListBox) markSelectionDiff(before, after map[int]bool) {
-	if l.DamageSink() == nil {
-		return
-	}
 	n := 0
 	for i := range before {
 		if !after[i] {
