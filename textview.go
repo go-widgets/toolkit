@@ -133,6 +133,11 @@ type TextView struct {
 	// next caret move damages it (to erase the old caret) along with the new one.
 	dmgLine, dmgCol int
 
+	// bandOnCaret, when non-nil, says that RowBackground paints a band only
+	// behind the caret's line (and only while it returns true), so a caret move
+	// damages two bands instead of the whole view. Nil: RowBackground is opaque.
+	bandOnCaret func() bool
+
 	// undo/redo hold point-in-time snapshots taken before each
 	// mutating edit (see pushUndo). Ports the go-widgets/tui
 	// TextEditor's undo model: one snapshot per mutation (no

@@ -142,6 +142,10 @@ func NewCodeEditor(initial string) *CodeEditor {
 	c.ShowScrollbars = true // vertical + horizontal bars while the text overflows
 	c.TextView.Highlighter = c.lineSpans
 	c.TextView.RowBackground = c.rowBackground
+	// The band is the caret line's alone: a caret move damages the two bands (the
+	// line left, the line reached) and the caret cells, not the whole view. Only
+	// rowBackground may be installed as RowBackground for that to hold.
+	c.TextView.bandOnCaret = func() bool { return c.HighlightCurrentLine }
 	return c
 }
 
