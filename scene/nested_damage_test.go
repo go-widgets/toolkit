@@ -91,20 +91,18 @@ func TestNestedEntryAndTextViewDamageStaysInsideThem(t *testing.T) {
 	if len(got) == 0 {
 		t.Fatalf("Entry.SetText reported no damage through two containers")
 	}
-	for _, r := range got {
-		if !contains(e.Bounds(), r) {
-			t.Fatalf("Entry damage %v escapes the Entry %v (all: %v)", r, e.Bounds(), got)
-		}
+	// Entry reports its whole bounds, and nothing else (no scrolling here, so
+	// widget-local and surface coordinates differ only by the origin).
+	if want := []Rect{e.Bounds()}; !reflect.DeepEqual(got, want) {
+		t.Fatalf("Entry damage = %v, want exactly %v", got, want)
 	}
 	tv.SetText("x")
 	got = frame()
 	if len(got) == 0 {
 		t.Fatalf("TextView.SetText reported no damage through two containers")
 	}
-	for _, r := range got {
-		if !contains(tv.Bounds(), r) {
-			t.Fatalf("TextView damage %v escapes the TextView %v (all: %v)", r, tv.Bounds(), got)
-		}
+	if want := []Rect{tv.Bounds()}; !reflect.DeepEqual(got, want) {
+		t.Fatalf("TextView damage = %v, want exactly %v", got, want)
 	}
 }
 
@@ -184,7 +182,8 @@ func TestIdleNestedTreesDamageNothing(t *testing.T) {
 	}
 }
 
-// pixelsMatch renders damaged-only through host and compares with a full repaint.
+// nestedHost renders damaged-only frames through a host; same() compares the
+// damaged-only buffer with a full repaint of the tree.
 func nestedHost(t *testing.T, root *group) (frame func() []Rect, same func() bool) {
 	t.Helper()
 	host := NewHostRoot(root)
@@ -222,9 +221,16 @@ func TestRemovingAnInnerCompositeDamagesItsBoundsAndLeavesNothing(t *testing.T) 
 		t.Fatalf("removed leaf still has a sink")
 	}
 	leaf.set(blue)
-	leafNode.Damage(Rect{})
 	if got := renderRects(s, p); len(got) != 0 {
 		t.Fatalf("detached leaf damaged %v", got)
+	}
+	// a stale Node handle held from before the removal must not report either
+	if leafNode.s != nil {
+		t.Fatalf("removed leaf's node still belongs to the scene")
+	}
+	leafNode.Damage(Rect{})
+	if got := renderRects(s, p); len(got) != 0 {
+		t.Fatalf("stale node of the removed leaf damaged %v", got)
 	}
 }
 
@@ -245,7 +251,7 @@ func TestRemovingAnInnerCompositeLeavesNoStalePixels(t *testing.T) {
 }
 
 func TestMovingAnInnerCompositeDamagesOldAndNew(t *testing.T) {
-	root, outer, inner, leaf := nested()
+	root, _, inner, leaf := nested()
 	frame, same := nestedHost(t, root)
 	if !same() {
 		t.Fatalf("initial frame differs")
@@ -274,31 +280,212 @@ func TestMovingAnInnerCompositeDamagesOldAndNew(t *testing.T) {
 	if !same() {
 		t.Fatalf("report after the move left stale pixels")
 	}
-	_ = outer
 }
 
 // Moving the inner composite to another container in the same frame keeps its
 // sink: remove() must not detach a subtree another container has claimed.
+//
+// Two sibling orders matter: with the old parent first it is reconciled first
+// and drops the child before the new parent claims it; with the new parent
+// first the new parent claims it while the old parent still lists it, so the
+// old parent's claim check (oc.parent == n) is what protects the subtree.
 func TestReparentingAnInnerCompositeKeepsItsSinks(t *testing.T) {
-	root, outer, inner, leaf := nested()
-	other := newGroup(Rect{X: 0, Y: 130, W: 200, H: 30}, toolkit.RGB(7, 8, 9))
-	root.kids = []toolkit.Widget{outer, other}
-	s, _ := settled(t, root)
-	_, p := newBuf(200, 160)
+	for _, tc := range []struct {
+		name     string
+		newFirst bool
+	}{{"old parent first", false}, {"new parent first", true}} {
+		t.Run(tc.name, func(t *testing.T) {
+			root, outer, inner, leaf := nested()
+			other := newGroup(Rect{X: 0, Y: 130, W: 200, H: 30}, toolkit.RGB(7, 8, 9))
+			if tc.newFirst {
+				root.kids = []toolkit.Widget{other, outer}
+			} else {
+				root.kids = []toolkit.Widget{outer, other}
+			}
+			s, _ := settled(t, root)
+			_, p := newBuf(200, 160)
 
-	outer.kids = nil
-	other.kids = []toolkit.Widget{inner}
-	inner.SetBounds(Rect{X: 30, Y: 130, W: 60, H: 30})
-	leaf.SetBounds(Rect{X: 40, Y: 135, W: 20, H: 10})
-	s.Render(p, th())
-	if leaf.DamageSink() == nil {
-		t.Fatalf("reparenting detached the leaf's sink")
+			old := inner.Bounds()
+			outer.kids = nil
+			other.kids = []toolkit.Widget{inner}
+			inner.SetBounds(Rect{X: 30, Y: 130, W: 60, H: 30})
+			leaf.SetBounds(Rect{X: 40, Y: 135, W: 20, H: 10})
+			got := renderRects(s, p)
+			if want := sorted([]Rect{old, inner.Bounds()}); !reflect.DeepEqual(sorted(got), want) {
+				t.Fatalf("damage after reparenting = %v, want old and new bounds %v", got, want)
+			}
+			if leaf.DamageSink() == nil {
+				t.Fatalf("reparenting detached the leaf's sink")
+			}
+			if len(s.index) != 5 {
+				t.Fatalf("index = %d after reparenting, want 5", len(s.index))
+			}
+			leaf.set(blue)
+			if got, want := renderRects(s, p), []Rect{leaf.Bounds()}; !reflect.DeepEqual(got, want) {
+				t.Fatalf("report after reparenting damaged %v, want %v", got, want)
+			}
+		})
 	}
-	if len(s.index) != 5 {
-		t.Fatalf("index = %d after reparenting, want 5", len(s.index))
+}
+
+func findParentGroup(g *group, w toolkit.Widget) *group {
+	for _, c := range g.Children() {
+		if c == w {
+			return g
+		}
+		if sub, ok := c.(*group); ok {
+			if p := findParentGroup(sub, w); p != nil {
+				return p
+			}
+		}
+		if sv, ok := c.(*toolkit.ScrollView); ok {
+			for _, k := range sv.Children() {
+				if sub, ok := k.(*group); ok {
+					if p := findParentGroup(sub, w); p != nil {
+						return p
+					}
+				}
+			}
+		}
 	}
+	return nil
+}
+
+// A leaf moved out of two scrolled ScrollViews into a plain container of the
+// same frame: the "moved from another container" branch of reconcile must
+// damage the leaf's OLD on-screen spot (translated through both scrolls), or
+// its pixels stay behind.
+func TestMovingALeafOutOfNestedScrollViewsLeavesNoStalePixels(t *testing.T) {
+	for _, newFirst := range []bool{false, true} {
+		root, outer, _, leaf := nestedScrolls(260, 20)
+		frame, same := nestedHost(t, root)
+		if !same() {
+			t.Fatalf("initial frame differs")
+		}
+		ic := findParentGroup(root, leaf)
+		if ic == nil {
+			t.Fatalf("leaf parent not found")
+		}
+		ic.kids = nil
+		leaf.SetBounds(Rect{X: 120, Y: 130, W: 20, H: 10})
+		if newFirst {
+			root.kids = []toolkit.Widget{leaf, outer}
+		} else {
+			root.kids = []toolkit.Widget{outer, leaf}
+		}
+		got := frame()
+		if len(got) == 0 {
+			t.Fatalf("moving the leaf out damaged nothing (newFirst=%v)", newFirst)
+		}
+		if !same() {
+			t.Fatalf("leaf moved out of two ScrollViews left stale pixels (newFirst=%v, damage %v)", newFirst, got)
+		}
+	}
+}
+
+// B: a clip that cuts the leaf partway at the inner viewport edge.
+func TestNestedScrollViewsPartialClipAtInnerViewportEdge(t *testing.T) {
+	root, _, _, leaf := nestedScrolls(260, 35)
+	frame, same := nestedHost(t, root)
 	leaf.set(blue)
-	if got, want := renderRects(s, p), []Rect{leaf.Bounds()}; !reflect.DeepEqual(got, want) {
-		t.Fatalf("report after reparenting damaged %v, want %v", got, want)
+	want := Rect{X: 10, Y: 40, W: 20, H: 5}
+	if got := frame(); !reflect.DeepEqual(got, []Rect{want}) {
+		t.Fatalf("damage = %v, want %v clipped by the inner viewport", got, want)
+	}
+	if !same() {
+		t.Fatalf("partial clip at the inner edge left stale pixels")
+	}
+}
+
+// ChildClip excludes the scrollbar gutter, so the outer viewport edge is y=90.
+func TestNestedScrollViewsPartialClipAtOuterViewportEdge(t *testing.T) {
+	root, _, _, leaf := nestedScrolls(245, 0)
+	frame, same := nestedHost(t, root)
+	leaf.set(blue)
+	want := Rect{X: 10, Y: 85, W: 20, H: 5}
+	if got := frame(); !reflect.DeepEqual(got, []Rect{want}) {
+		t.Fatalf("damage = %v, want %v clipped by the outer viewport", got, want)
+	}
+	if !same() {
+		t.Fatalf("partial clip at the outer edge left stale pixels")
+	}
+	leaf.setRect(green, Rect{X: 2, Y: 3, W: 4, H: 2})
+	want = Rect{X: 12, Y: 88, W: 4, H: 2}
+	if got := frame(); !reflect.DeepEqual(got, []Rect{want}) {
+		t.Fatalf("partial report = %v, want %v", got, want)
+	}
+}
+
+func TestNestedScrollViewsPixelsAcrossAnInnerScroll(t *testing.T) {
+	root, _, inner, leaf := nestedScrolls(260, 20)
+	frame, same := nestedHost(t, root)
+	leaf.set(blue)
+	frame()
+	if !same() {
+		t.Fatalf("report left stale pixels")
+	}
+	inner.OffsetY().Set(25)
+	frame()
+	if !same() {
+		t.Fatalf("inner scroll left stale pixels")
+	}
+	leaf.set(green)
+	want := Rect{X: 10, Y: 45, W: 20, H: 10}
+	if got := frame(); !reflect.DeepEqual(got, []Rect{want}) {
+		t.Fatalf("damage after the inner scroll = %v, want %v", got, want)
+	}
+	if !same() {
+		t.Fatalf("report after the inner scroll left stale pixels")
+	}
+}
+
+func TestThreeNestedScrollViewLevels(t *testing.T) {
+	leaf := newRep(Rect{X: 5, Y: 520, W: 20, H: 10}, red)
+	c3 := newGroup(Rect{X: 0, Y: 500, W: 100, H: 300}, toolkit.RGBA{}, leaf)
+	sv3 := toolkit.NewScrollView(c3)
+	sv3.SetBounds(Rect{X: 0, Y: 500, W: 100, H: 50})
+	sv3.SetContentSize(100, 300)
+	c2 := newGroup(Rect{X: 0, Y: 300, W: 150, H: 400}, toolkit.RGBA{}, sv3)
+	sv2 := toolkit.NewScrollView(c2)
+	sv2.SetBounds(Rect{X: 0, Y: 300, W: 150, H: 80})
+	sv2.SetContentSize(150, 400)
+	c1 := newGroup(Rect{X: 0, Y: 0, W: 200, H: 600}, toolkit.RGBA{}, sv2)
+	sv1 := toolkit.NewScrollView(c1)
+	sv1.SetBounds(Rect{X: 0, Y: 0, W: 200, H: 100})
+	sv1.SetContentSize(200, 600)
+	sv1.OffsetY().Set(260)
+	sv2.OffsetY().Set(190)
+	sv3.OffsetY().Set(10)
+	root := newGroup(Rect{X: 0, Y: 0, W: 200, H: 160}, grey, sv1)
+	frame, same := nestedHost(t, root)
+	if !same() {
+		t.Fatalf("initial frame differs")
+	}
+
+	leaf.set(blue)
+	want := Rect{X: 5, Y: 520 - 10 - 190 - 260, W: 20, H: 10}
+	if got := frame(); !reflect.DeepEqual(got, []Rect{want}) {
+		t.Fatalf("damage = %v, want %v translated through three levels", got, want)
+	}
+	if !same() {
+		t.Fatalf("report left stale pixels")
+	}
+	sv3.OffsetY().Set(25)
+	frame()
+	if !same() {
+		t.Fatalf("innermost scroll left stale pixels")
+	}
+	leaf.set(green)
+	want = Rect{X: 5, Y: 50, W: 20, H: 5}
+	if got := frame(); !reflect.DeepEqual(got, []Rect{want}) {
+		t.Fatalf("damage after the innermost scroll = %v, want %v", got, want)
+	}
+	if !same() {
+		t.Fatalf("report after the innermost scroll left stale pixels")
+	}
+	for i := 0; i < 3; i++ {
+		if got := frame(); len(got) != 0 {
+			t.Fatalf("idle frame %d damaged %v", i, got)
+		}
 	}
 }
