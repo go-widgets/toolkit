@@ -81,28 +81,42 @@ func TestNestedEntryAndTextViewDamageStaysInsideThem(t *testing.T) {
 	inner := newGroup(Rect{X: 30, Y: 40, W: 120, H: 80}, toolkit.RGB(1, 2, 3), e, tv)
 	outer := newGroup(Rect{X: 10, Y: 20, W: 160, H: 120}, toolkit.RGB(4, 5, 6), inner)
 	root := newGroup(Rect{X: 0, Y: 0, W: 200, H: 160}, grey, outer)
-	_, frame := settled(t, root)
+	frame, same := nestedHost(t, root)
+	if !same() {
+		t.Fatalf("initial frame differs")
+	}
 
 	if got := frame(); len(got) != 0 {
 		t.Fatalf("idle nested tree damaged %v", got)
 	}
+	// The contract: damage is non-empty, inside the widget, and the pixels match
+	// a full repaint. Today both widgets mark their whole bounds dirty; that is an
+	// upper bound, not the contract, so a narrower correct fix must stay green.
 	e.SetText("hello")
 	got := frame()
 	if len(got) == 0 {
 		t.Fatalf("Entry.SetText reported no damage through two containers")
 	}
-	// Entry reports its whole bounds, and nothing else (no scrolling here, so
-	// widget-local and surface coordinates differ only by the origin).
-	if want := []Rect{e.Bounds()}; !reflect.DeepEqual(got, want) {
-		t.Fatalf("Entry damage = %v, want exactly %v", got, want)
+	for _, r := range got {
+		if !contains(e.Bounds(), r) {
+			t.Fatalf("Entry damage %v escapes the Entry %v (all: %v)", r, e.Bounds(), got)
+		}
+	}
+	if !same() {
+		t.Fatalf("Entry.SetText left stale pixels")
 	}
 	tv.SetText("x")
 	got = frame()
 	if len(got) == 0 {
 		t.Fatalf("TextView.SetText reported no damage through two containers")
 	}
-	if want := []Rect{tv.Bounds()}; !reflect.DeepEqual(got, want) {
-		t.Fatalf("TextView damage = %v, want exactly %v", got, want)
+	for _, r := range got {
+		if !contains(tv.Bounds(), r) {
+			t.Fatalf("TextView damage %v escapes the TextView %v (all: %v)", r, tv.Bounds(), got)
+		}
+	}
+	if !same() {
+		t.Fatalf("TextView.SetText left stale pixels")
 	}
 }
 
@@ -356,30 +370,35 @@ func findParentGroup(g *group, w toolkit.Widget) *group {
 // damage the leaf's OLD on-screen spot (translated through both scrolls), or
 // its pixels stay behind.
 func TestMovingALeafOutOfNestedScrollViewsLeavesNoStalePixels(t *testing.T) {
-	for _, newFirst := range []bool{false, true} {
-		root, outer, _, leaf := nestedScrolls(260, 20)
-		frame, same := nestedHost(t, root)
-		if !same() {
-			t.Fatalf("initial frame differs")
-		}
-		ic := findParentGroup(root, leaf)
-		if ic == nil {
-			t.Fatalf("leaf parent not found")
-		}
-		ic.kids = nil
-		leaf.SetBounds(Rect{X: 120, Y: 130, W: 20, H: 10})
-		if newFirst {
-			root.kids = []toolkit.Widget{leaf, outer}
-		} else {
-			root.kids = []toolkit.Widget{outer, leaf}
-		}
-		got := frame()
-		if len(got) == 0 {
-			t.Fatalf("moving the leaf out damaged nothing (newFirst=%v)", newFirst)
-		}
-		if !same() {
-			t.Fatalf("leaf moved out of two ScrollViews left stale pixels (newFirst=%v, damage %v)", newFirst, got)
-		}
+	for _, tc := range []struct {
+		name     string
+		newFirst bool
+	}{{"old parent first", false}, {"new parent first", true}} {
+		t.Run(tc.name, func(t *testing.T) {
+			root, outer, _, leaf := nestedScrolls(260, 20)
+			frame, same := nestedHost(t, root)
+			if !same() {
+				t.Fatalf("initial frame differs")
+			}
+			ic := findParentGroup(root, leaf)
+			if ic == nil {
+				t.Fatalf("leaf parent not found")
+			}
+			ic.kids = nil
+			leaf.SetBounds(Rect{X: 120, Y: 130, W: 20, H: 10})
+			if tc.newFirst {
+				root.kids = []toolkit.Widget{leaf, outer}
+			} else {
+				root.kids = []toolkit.Widget{outer, leaf}
+			}
+			got := frame()
+			if len(got) == 0 {
+				t.Fatalf("moving the leaf out damaged nothing")
+			}
+			if !same() {
+				t.Fatalf("leaf moved out of two ScrollViews left stale pixels (damage %v)", got)
+			}
+		})
 	}
 }
 
@@ -387,6 +406,9 @@ func TestMovingALeafOutOfNestedScrollViewsLeavesNoStalePixels(t *testing.T) {
 func TestNestedScrollViewsPartialClipAtInnerViewportEdge(t *testing.T) {
 	root, _, _, leaf := nestedScrolls(260, 35)
 	frame, same := nestedHost(t, root)
+	if !same() {
+		t.Fatalf("initial frame differs")
+	}
 	leaf.set(blue)
 	want := Rect{X: 10, Y: 40, W: 20, H: 5}
 	if got := frame(); !reflect.DeepEqual(got, []Rect{want}) {
@@ -401,6 +423,9 @@ func TestNestedScrollViewsPartialClipAtInnerViewportEdge(t *testing.T) {
 func TestNestedScrollViewsPartialClipAtOuterViewportEdge(t *testing.T) {
 	root, _, _, leaf := nestedScrolls(245, 0)
 	frame, same := nestedHost(t, root)
+	if !same() {
+		t.Fatalf("initial frame differs")
+	}
 	leaf.set(blue)
 	want := Rect{X: 10, Y: 85, W: 20, H: 5}
 	if got := frame(); !reflect.DeepEqual(got, []Rect{want}) {
@@ -409,7 +434,7 @@ func TestNestedScrollViewsPartialClipAtOuterViewportEdge(t *testing.T) {
 	if !same() {
 		t.Fatalf("partial clip at the outer edge left stale pixels")
 	}
-	leaf.setRect(green, Rect{X: 2, Y: 3, W: 4, H: 2})
+	leaf.setRect(green, Rect{X: 2, Y: 3, W: 4, H: 5})
 	want = Rect{X: 12, Y: 88, W: 4, H: 2}
 	if got := frame(); !reflect.DeepEqual(got, []Rect{want}) {
 		t.Fatalf("partial report = %v, want %v", got, want)
@@ -419,6 +444,9 @@ func TestNestedScrollViewsPartialClipAtOuterViewportEdge(t *testing.T) {
 func TestNestedScrollViewsPixelsAcrossAnInnerScroll(t *testing.T) {
 	root, _, inner, leaf := nestedScrolls(260, 20)
 	frame, same := nestedHost(t, root)
+	if !same() {
+		t.Fatalf("initial frame differs")
+	}
 	leaf.set(blue)
 	frame()
 	if !same() {
