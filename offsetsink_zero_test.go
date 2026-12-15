@@ -21,10 +21,22 @@ func TestOffsetSinkNilParentIsNoOp(t *testing.T) {
 		"typed-nil both":    {Parent: typedParent, Child: typedParent},
 		"nil parent, child": {Parent: nil, Child: nil},
 	} {
-		o.Damage(Rect{})
-		o.Damage(Rect{X: 1, Y: 2, W: 3, H: 4})
-		t.Log(name, "did not panic")
+		mustNotPanic(t, name, func() {
+			o.Damage(Rect{})
+			o.Damage(Rect{X: 1, Y: 2, W: 3, H: 4})
+		})
 	}
+}
+
+// mustNotPanic fails the test with an assertion, not a crash, when f panics.
+func mustNotPanic(t *testing.T, name string, f func()) {
+	t.Helper()
+	defer func() {
+		if r := recover(); r != nil {
+			t.Errorf("%s: Damage panicked: %v", name, r)
+		}
+	}()
+	f()
 }
 
 func TestOffsetSinkNilChildReportsWholeComposite(t *testing.T) {
@@ -38,8 +50,10 @@ func TestOffsetSinkNilChildReportsWholeComposite(t *testing.T) {
 		s := &recSink{}
 		host.SetDamageSink(s)
 		o := OffsetSink{Parent: host, Child: child}
-		o.Damage(Rect{})
-		o.Damage(Rect{X: 2, Y: 3, W: 4, H: 5})
+		mustNotPanic(t, name, func() {
+			o.Damage(Rect{})
+			o.Damage(Rect{X: 2, Y: 3, W: 4, H: 5})
+		})
 		if len(s.got) != 2 || s.got[0] != (Rect{}) || s.got[1] != (Rect{}) {
 			t.Fatalf("%s: got %v, want two whole-composite reports", name, s.got)
 		}
