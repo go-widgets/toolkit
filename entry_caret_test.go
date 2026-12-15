@@ -71,6 +71,12 @@ func TestEntryCaretBlinkReportsTheStroke(t *testing.T) {
 	if len(s.got) != 1 || s.got[0] != stroke || !e.CaretVisible() {
 		t.Fatalf("show: reported %v, want [%v]", s.got, stroke)
 	}
+	// Showing a shown caret changes nothing on screen: the sink is not touched.
+	s.got = nil
+	e.SetCaretVisible(true)
+	if len(s.got) != 0 {
+		t.Fatalf("showing a shown caret reported %v", s.got)
+	}
 }
 
 // Moving while the stroke is hidden, or while the field is not focused, paints
@@ -82,6 +88,15 @@ func TestEntryCaretMoveReportsNothingWhenNothingIsDrawn(t *testing.T) {
 	e.OnEvent(caretKey("ArrowLeft"))
 	if len(s.got) != 0 {
 		t.Fatalf("hidden caret move reported %v", s.got)
+	}
+	// Focus lost, not repainted yet: the whole field is already pending, and a
+	// blink then must not report the stroke that is about to disappear.
+	e3, s3, _, _ := caretEntry("abc", 200)
+	e3.SetFocused(false)
+	s3.got = nil
+	e3.SetCaretVisible(false)
+	if len(s3.got) != 0 {
+		t.Fatalf("blink of an unfocused field reported %v", s3.got)
 	}
 	e2 := NewEntry("abc")
 	e2.SetBounds(Rect{X: 10, Y: 0, W: 200, H: caretCanvasH})
