@@ -168,6 +168,20 @@ func TestEntryCaretAtScrolledEndBlinksToTheSamePixels(t *testing.T) {
 	}
 }
 
+// A caret drawn hidden is remembered as "nothing painted" with its place known;
+// showing it in a field with no text area paints it on the padding of a painter
+// that does not clip, so the show must report it.
+func TestEntryCaretShownInANarrowFieldWithoutClippingReports(t *testing.T) {
+	e := NewEntry("abcdef")
+	e.SetBounds(Rect{X: 5, Y: 5, W: 8, H: caretCanvasH})
+	e.SetFocused(true)
+	e.SetCaretVisible(false)
+	buf := make([]byte, 4*caretCanvasW*(caretCanvasH+10))
+	p := noClip{painter.NewPixelPainter(buf, caretCanvasW, caretCanvasH+10)}
+	e.Draw(p, DefaultLight())
+	damageOnlyEqualsFullRepaint(t, e, buf, p, caretCanvasH+10, func() { e.SetCaretVisible(true) })
+}
+
 // The same blink in a field whose text area is empty (W = 2*pad), with a
 // clipping and a non-clipping painter.
 func TestEntryCaretBlinkInAnEmptyTextAreaMatchesAFullRepaint(t *testing.T) {
