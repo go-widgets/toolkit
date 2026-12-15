@@ -57,7 +57,7 @@ type Damager struct{ sink DamageSink }
 // widget that embeds Damager a [DamageReporter].
 func (d *Damager) SetDamageSink(s DamageSink) {
 	if s != nil {
-		if v := reflect.ValueOf(s); v.Kind() == reflect.Pointer && v.IsNil() {
+		if isNilPointer(s) {
 			s = nil
 		}
 	}
@@ -105,7 +105,10 @@ func isNilPointer(v any) bool {
 // The zero value is "not hosted", like a zero [Damager]: a nil Parent (an
 // untyped nil or a typed nil pointer) makes Damage a no-op, and a nil Child
 // (same two forms) reports the whole composite, as for a sub-widget with no
-// size. Neither case allocates.
+// size. OffsetSink itself allocates nothing in either case (the parent's sink
+// may, when it receives the whole-composite report). Like [Damager.SetDamageSink]
+// it recognises a nil interface and a nil pointer; a nil value of another kind
+// (a map or func type with methods) is not handled.
 type OffsetSink struct {
 	Parent interface {
 		DamageReporter

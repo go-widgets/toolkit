@@ -15,11 +15,11 @@ func TestOffsetSinkNilParentIsNoOp(t *testing.T) {
 	sub := &offsetHost{}
 	sub.SetBounds(Rect{X: 1, Y: 1, W: 2, H: 2})
 	for name, o := range map[string]OffsetSink{
-		"zero value":        {},
-		"nil parent":        {Child: sub},
-		"typed-nil parent":  {Parent: typedParent, Child: sub},
-		"typed-nil both":    {Parent: typedParent, Child: typedParent},
-		"nil parent, child": {Parent: nil, Child: nil},
+		"zero value":                  {},
+		"nil parent":                  {Child: sub},
+		"typed-nil parent":            {Parent: typedParent, Child: sub},
+		"typed-nil both":              {Parent: typedParent, Child: typedParent},
+		"typed-nil parent, nil child": {Parent: typedParent},
 	} {
 		mustNotPanic(t, name, func() {
 			o.Damage(Rect{})
@@ -72,11 +72,32 @@ func TestOffsetSinkZeroValueIsFree(t *testing.T) {
 		"nil child":        {Parent: host},
 	}
 	for name, o := range cases {
-		if n := testing.AllocsPerRun(100, func() { o.Damage(Rect{X: 1, Y: 1, W: 1, H: 1}) }); n != 0 {
-			t.Fatalf("%s: %.1f allocs/op, want 0", name, n)
+		mustNotPanic(t, name, func() {
+			if n := testing.AllocsPerRun(100, func() { o.Damage(Rect{X: 1, Y: 1, W: 1, H: 1}) }); n != 0 {
+				t.Errorf("%s: %.1f allocs/op, want 0", name, n)
+			}
+		})
+	}
+	if cs.n == 0 {
+		t.Error("the nil-child case never reached the parent's sink")
+	}
+}
+
+// The normal path (both ends set, sink attached) pays two reflect checks per
+// call; it must stay allocation-free for the zero and a non-zero Rect.
+func TestOffsetSinkNormalPathIsFree(t *testing.T) {
+	host, sub := &offsetHost{}, &offsetHost{}
+	host.SetBounds(Rect{X: 20, Y: 20, W: 70, H: 50})
+	sub.SetBounds(Rect{X: 30, Y: 35, W: 20, H: 10})
+	cs := &countSink{}
+	host.SetDamageSink(cs)
+	o := OffsetSink{Parent: host, Child: sub}
+	for name, r := range map[string]Rect{"zero Rect": {}, "non-zero Rect": {X: 1, Y: 2, W: 3, H: 4}} {
+		if n := testing.AllocsPerRun(100, func() { o.Damage(r) }); n != 0 {
+			t.Errorf("%s: %.1f allocs/op, want 0", name, n)
 		}
 	}
 	if cs.n == 0 {
-		t.Fatal("the nil-child case never reached the parent's sink")
+		t.Error("the normal path never reached the sink")
 	}
 }
