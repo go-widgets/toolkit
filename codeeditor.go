@@ -141,10 +141,11 @@ func NewCodeEditor(initial string) *CodeEditor {
 	c.HighlightCurrentLine = true
 	c.ShowScrollbars = true // vertical + horizontal bars while the text overflows
 	c.TextView.Highlighter = c.lineSpans
-	c.TextView.RowBackground = c.rowBackground
-	// The band is the caret line's alone: a caret move damages the two bands (the
-	// line left, the line reached) and the caret cells, not the whole view. Only
-	// rowBackground may be installed as RowBackground for that to hold.
+	// The band is the caret line's alone and goes through a private hook, so the
+	// exported RowBackground stays free for the host: a caret move damages the two
+	// bands (the line left, the line reached) and the caret cells, unless the host
+	// installed a RowBackground of its own, which repaints the whole view.
+	c.TextView.caretBand = c.rowBackground
 	c.TextView.bandOnCaret = func() bool { return c.HighlightCurrentLine }
 	return c
 }
@@ -207,7 +208,7 @@ func (c *CodeEditor) lineSpans(lineIndex int, _ string) []TextSpan {
 	return c.cacheSpans[lineIndex]
 }
 
-// rowBackground is wired into TextView.RowBackground: it paints the band only
+// rowBackground is wired into TextView's private caretBand hook: it paints the band only
 // behind the caret's line, and only when HighlightCurrentLine is on. The band
 // colour is CurrentLineColor, or a theme-derived tint when that is unset.
 func (c *CodeEditor) rowBackground(lineIndex int) (RGBA, bool) {

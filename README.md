@@ -459,8 +459,8 @@ calling `Scene.Invalidate`:
   refresh). A caret move that does not scroll damages only the band of the line
   it left, the band of the line it reached (while `HighlightCurrentLine` is on)
   and the two caret cells: about 5 % of an 80x40 view instead of all of it.
-  The editor owns its `RowBackground` hook: replacing it would leave stale
-  bands. Keep the popup inside the editor bounds: an overlay drawn outside them
+  A `RowBackground` of your own on a CodeEditor paints over the band and makes
+  a move repaint the whole view. Keep the popup inside the editor bounds: an overlay drawn outside them
   is not damaged outside them.
 
 Rules: every call comes from the UI thread (the one that renders); embed ONE

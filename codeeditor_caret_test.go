@@ -176,6 +176,44 @@ func TestCodeEditorCaretMoveFallsBackToTheWholeView(t *testing.T) {
 	}
 }
 
+// A host that installs its own RowBackground on a CodeEditor (a diff view that
+// shades the row after the caret) is opaque to the view: a caret move must
+// repaint everything it may shade, so damaged-only pixels equal a full repaint.
+func TestCodeEditorHostRowBackgroundCaretMoveRepaints(t *testing.T) {
+	v := newCECaretView(true, true, 80, 40)
+	c := v.c
+	c.RowBackground = func(i int) (RGBA, bool) {
+		return RGBA{R: 200, G: 40, B: 40, A: 255}, i == c.CursorLine().Get()+1
+	}
+	th := DefaultLight()
+	render := func() {
+		clear(v.buf)
+		c.Draw(v.p, th)
+	}
+	render()
+	for n := 0; n < 4; n++ {
+		v.s.got = nil
+		c.OnEvent(ceKey("ArrowDown"))
+		before := append([]byte(nil), v.buf...)
+		render()
+		after := append([]byte(nil), v.buf...)
+		got := before
+		b := c.Bounds()
+		for _, r := range v.s.got {
+			r = v.clamped(r)
+			for y := b.Y + r.Y; y < b.Y+r.Y+r.H; y++ {
+				for x := b.X + r.X; x < b.X+r.X+r.W; x++ {
+					i := 4 * (y*v.cw + x)
+					copy(got[i:i+4], after[i:i+4])
+				}
+			}
+		}
+		if !bytes.Equal(got, after) {
+			t.Fatalf("step %d: damaged-only repaint differs from a full repaint (reported %v)", n, v.s.got)
+		}
+	}
+}
+
 // Repainting only what a caret move reported must give the pixels of a full
 // repaint: no old band, caret stroke or number is left behind.
 func TestCodeEditorCaretDamageRepaintsToTheSamePixels(t *testing.T) {

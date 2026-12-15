@@ -36,15 +36,15 @@ func (t *TextView) rowBandRect(i int) Rect {
 // unfocused view shows no caret at all. A row band that follows the caret (the
 // CodeEditor's current-line highlight, see bandOnCaret) adds the band of the
 // line it left and of the line it reached, whether or not the view has focus; any
-// other RowBackground is opaque to the view and repaints it whole. A scroll the
+// RowBackground set by the host is opaque to the view and repaints it whole. A scroll the
 // move causes reports itself on its own.
 func (t *TextView) caretMoved() {
 	line, col := t.CursorLine().Get(), t.CursorCol().Get()
 	switch {
-	case t.composition != "" || (t.RowBackground != nil && t.bandOnCaret == nil):
+	case t.composition != "" || t.RowBackground != nil:
 		t.MarkDirty()
 	default:
-		if t.RowBackground != nil && t.bandOnCaret() && line != t.dmgLine {
+		if t.caretBand != nil && t.bandOnCaret() && line != t.dmgLine {
 			t.MarkDirtyRect(t.rowBandRect(t.dmgLine))
 			t.MarkDirtyRect(t.rowBandRect(line))
 		}
