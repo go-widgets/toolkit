@@ -73,6 +73,9 @@ func (e *Entry) reportCaretChange(whole bool) {
 		e.MarkDirty()
 		return
 	}
+	if next == e.caret {
+		return // the same stroke (or none) stays: nothing changes on screen
+	}
 	if e.caret != (Rect{}) {
 		e.MarkDirtyRect(e.caret)
 	}

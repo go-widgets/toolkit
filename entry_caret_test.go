@@ -98,6 +98,11 @@ func TestEntryCaretMoveReportsNothingWhenNothingIsDrawn(t *testing.T) {
 	if len(s3.got) != 0 {
 		t.Fatalf("blink of an unfocused field reported %v", s3.got)
 	}
+	// The hidden state is kept while unfocused: focusing later paints no stroke.
+	e3.SetFocused(true)
+	if e3.CaretVisible() {
+		t.Fatal("a caret hidden while unfocused became visible")
+	}
 	e2 := NewEntry("abc")
 	e2.SetBounds(Rect{X: 10, Y: 0, W: 200, H: caretCanvasH})
 	e2.Draw(painter.NewPixelPainter(make([]byte, 4*caretCanvasW*caretCanvasH), caretCanvasW, caretCanvasH), DefaultLight())
