@@ -151,9 +151,9 @@ func NewCodeEditor(initial string) *CodeEditor {
 }
 
 // Draw refreshes the highlight cache and paints the editor through the
-// embedded TextView (which draws the gutter, the current-line band via the
-// wired RowBackground hook, and the coloured text via the wired Highlighter
-// hook).
+// embedded TextView (which draws the gutter, the current-line band via its
+// private caretBand hook, and the coloured text via the wired Highlighter
+// hook). RowBackground is left nil for the host.
 func (c *CodeEditor) Draw(p painter.Painter, theme *Theme) {
 	c.lastTheme = theme
 	c.refresh(theme)

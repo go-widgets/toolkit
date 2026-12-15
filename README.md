@@ -460,7 +460,10 @@ calling `Scene.Invalidate`:
   it left, the band of the line it reached (while `HighlightCurrentLine` is on)
   and the two caret cells: about 5 % of an 80x40 view instead of all of it.
   A `RowBackground` of your own on a CodeEditor paints over the band and makes
-  a move repaint the whole view. Keep the popup inside the editor bounds: an overlay drawn outside them
+  a move repaint the whole view. Behaviour change: `CodeEditor.RowBackground`
+  is now nil by default (the band uses a private hook), so a host that wraps it
+  (`prev := c.RowBackground; ...prev(i)`) must nil-check `prev`, and setting it
+  to nil no longer hides the band: set `HighlightCurrentLine = false`. Keep the popup inside the editor bounds: an overlay drawn outside them
   is not damaged outside them.
 
 Rules: every call comes from the UI thread (the one that renders); embed ONE
