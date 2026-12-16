@@ -29,6 +29,13 @@ type TermCell struct {
 // active font's metrics, Draw blits each cell (background fill + glyph
 // in the foreground), and OnEvent forwards input to OnKey so the host
 // can drive a shell.
+//
+// A grid wants a monospace font. The cell width is the widest advance among
+// the font's Advance and the printable ASCII glyphs, so a proportional face
+// never has an ASCII glyph cut at the cell edge, but its narrow glyphs leave
+// gaps; pin a width with SetCellSize to override. A font that reports no
+// width or height falls back to the default bitmap font's metrics. Full-width
+// (East Asian Wide) characters are not handled: each rune takes one cell.
 type TerminalView struct {
 	Base
 	Damager
@@ -317,7 +324,35 @@ func (t *TerminalView) resolveCellW() int {
 	if t.CellW > 0 {
 		return t.CellW
 	}
-	return t.glyphAdvance()
+	return gridCellAdvance(t.EffectiveFont())
+}
+
+// gridCellAdvance is the cell width a character grid needs from f: the widest
+// advance among the font's Advance (the monospace contract, a space for a
+// TrueType face) and the printable ASCII glyphs '!'..'~'. For a monospace font
+// every glyph measures the same, so this is exactly Advance; for a proportional
+// face it is the width of its widest glyph, so no ASCII glyph is cut at the cell
+// edge (Draw clips each glyph to its cell). A font reporting no width at all
+// (Advance and every glyph 0) falls back to the default bitmap font's advance,
+// so the view still draws and reports a non-empty damage rectangle.
+func gridCellAdvance(f Font) int {
+	w := f.Advance()
+	for r := '!'; r <= '~'; r++ {
+		w = max(w, f.Measure(string(r)))
+	}
+	if w <= 0 {
+		return scaled(baseGlyphAdvance)
+	}
+	return w
+}
+
+// gridCellHeight is the cell height a character grid takes from f: its glyph-box
+// height, or the default bitmap font's when the font reports none.
+func gridCellHeight(f Font) int {
+	if h := f.Height(); h > 0 {
+		return h
+	}
+	return scaled(baseGlyphHeight)
 }
 
 // resolveCellH is the effective cell height: the CellH override when
@@ -326,7 +361,7 @@ func (t *TerminalView) resolveCellH() int {
 	if t.CellH > 0 {
 		return t.CellH
 	}
-	return t.glyphHeight()
+	return gridCellHeight(t.EffectiveFont())
 }
 
 // CellWidth is the pixel width of one cell (0 before SetBounds).
