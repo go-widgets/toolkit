@@ -27,7 +27,7 @@ func TestListBoxReportsEachKindOfChange(t *testing.T) {
 		{"SelectRange", func(l *ListBox) { l.SelectRange(1, 2) }},
 		{"SetSelection", func(l *ListBox) { l.SetSelection(1) }},
 		{"SelectAll", func(l *ListBox) { l.SelectAll() }},
-		{"ClearSelection", func(l *ListBox) { l.ClearSelection() }},
+		{"ClearSelection", func(l *ListBox) { l.SelectAll(); l.ClearSelection() }},
 		{"Selected observable", func(l *ListBox) { l.Selected().Set(2) }},
 		{"ScrollRow observable", func(l *ListBox) { l.ScrollRow().Set(1) }},
 		{"focus", func(l *ListBox) { l.SetFocused(true) }},
@@ -52,6 +52,8 @@ func TestListBoxReportsEachKindOfChange(t *testing.T) {
 // The lazily created observables of a bare ListBox report too.
 func TestBareListBoxObservablesReport(t *testing.T) {
 	l := &ListBox{Items: make([]string, 5)}
+	l.RowHeight = 20 // a bare list has no row height, so it draws no rows at all
+	l.SetBounds(Rect{W: 100, H: 200})
 	s := &recSink{}
 	l.SetDamageSink(s)
 	l.Selected().Set(2)
