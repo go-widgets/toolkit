@@ -44,6 +44,26 @@ func TestFileChooserForwardsChildDamage(t *testing.T) {
 	}
 }
 
+// forwardDamage ignores a nil or typed-nil child without panicking, attaches an
+// OffsetSink while the parent is hosted, and removes the child's sink (not just
+// silences it) once the parent has none.
+func TestForwardDamageAttachAndDetach(t *testing.T) {
+	f := NewFileChooser(&TreeNode{Label: "root"}, func(*TreeNode) []string { return nil })
+	forwardDamage(f, nil)
+	forwardDamage(f, (*Entry)(nil))
+	e := NewEntry("")
+	f.SetDamageSink(&recSink{})
+	forwardDamage(f, e)
+	if _, ok := e.DamageSink().(OffsetSink); !ok {
+		t.Fatalf("hosted parent: child sink = %T, want OffsetSink", e.DamageSink())
+	}
+	f.SetDamageSink(nil)
+	forwardDamage(f, e)
+	if e.DamageSink() != nil {
+		t.Fatalf("unhosted parent: child sink = %T, want nil", e.DamageSink())
+	}
+}
+
 func TestColumnBrowserForwardsChildDamage(t *testing.T) {
 	cv := newSampleBrowser(600, 300)
 	cv.SetBounds(Rect{X: 10, Y: 20, W: 600, H: 300})
