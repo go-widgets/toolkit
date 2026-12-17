@@ -417,9 +417,6 @@ func (t *Table) snapshotRowSet() map[int]bool {
 // differs from before (a snapshotRowSet), or the whole table when there are
 // more than maxRowReports of them.
 func (t *Table) markRowSetDiff(before map[int]bool) {
-	if t.DamageSink() == nil {
-		return
-	}
 	if changedRows(before, t.selectedRows) > maxRowReports {
 		t.MarkDirty()
 		return
