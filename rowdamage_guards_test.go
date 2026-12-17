@@ -105,6 +105,28 @@ func TestTreeViewGuards(t *testing.T) {
 	tv.markNodeRow(nil)
 }
 
+func TestTreeViewSelectRangeNeedsBothVisible(t *testing.T) {
+	tv, root, s := damagedTree(4)
+	a, b := root.Children[0], root.Children[2]
+	hidden := root.Children[1].Children[0] // under a collapsed parent
+	s.got = nil
+	tv.SelectRange(a, hidden)
+	if len(tv.SelectedNodes()) != 0 || len(s.got) != 0 {
+		t.Fatalf("a range ending on a hidden node selected %d nodes, reported %v", len(tv.SelectedNodes()), s.got)
+	}
+	tv.SelectRange(hidden, a)
+	if len(tv.SelectedNodes()) != 0 || len(s.got) != 0 {
+		t.Fatalf("a range starting on a hidden node selected %d nodes, reported %v", len(tv.SelectedNodes()), s.got)
+	}
+	tv.SelectRange(a, b)
+	if n := len(tv.SelectedNodes()); n != 3 {
+		t.Fatalf("a visible range selected %d nodes, want 3", n)
+	}
+	if len(s.got) != 3 {
+		t.Fatalf("a visible range reported %v, want 3 rows", s.got)
+	}
+}
+
 func TestTreeTableGuards(t *testing.T) {
 	tt, kids, _ := damagedTreeTable(3)
 	tt.flatten()
