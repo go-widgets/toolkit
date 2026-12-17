@@ -27,6 +27,7 @@ import "github.com/go-widgets/toolkit/internal/formula"
 // formula.Model.
 type Spreadsheet struct {
 	Base
+	Damager
 	focusState
 
 	model                *formula.Model

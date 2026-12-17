@@ -117,6 +117,29 @@ type OffsetSink struct {
 	Child interface{ Bounds() Rect }
 }
 
+// damageHost is what a composite offers [forwardDamage]: it reports damage and
+// has bounds.
+type damageHost interface {
+	DamageReporter
+	Bounds() Rect
+}
+
+// forwardDamage wires the self-reporting child c of the composite parent: while
+// the parent is hosted (its sink is non-nil) the child reports through an
+// [OffsetSink] into the parent's coordinates, otherwise it is detached. A nil c
+// (or a typed nil pointer) is ignored. A composite calls it from its own
+// SetDamageSink and again whenever it creates or replaces a child.
+func forwardDamage(parent damageHost, c DamageReporter) {
+	if c == nil || isNilPointer(c) {
+		return
+	}
+	if parent.DamageSink() == nil {
+		c.SetDamageSink(nil)
+		return
+	}
+	c.SetDamageSink(OffsetSink{Parent: parent, Child: c.(interface{ Bounds() Rect })})
+}
+
 // Damage implements [DamageSink].
 func (o OffsetSink) Damage(r Rect) {
 	if o.Parent == nil || isNilPointer(o.Parent) {

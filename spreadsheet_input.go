@@ -154,6 +154,15 @@ func (s *Spreadsheet) openEditor(seed string) {
 	e.Font = s.Font
 	e.SetFocused(true)
 	s.editor = e
+	forwardDamage(s, e)
+	s.MarkDirty()
+}
+
+// SetDamageSink attaches the host's sink and forwards the cell editor's damage
+// (a caret blink, a keystroke) to it, in the sheet's coordinates.
+func (s *Spreadsheet) SetDamageSink(d DamageSink) {
+	s.Damager.SetDamageSink(d)
+	forwardDamage(s, s.editor)
 }
 
 // CommitEdit stores the open editor's text into the active cell (recomputing
@@ -167,6 +176,7 @@ func (s *Spreadsheet) commitEdit() {
 	}
 	raw := s.editor.Text().Get()
 	s.editor = nil
+	s.MarkDirty()
 	s.model.SetCell(s.cur, raw)
 	if s.OnCellChange != nil {
 		s.OnCellChange(s.cur, raw)
@@ -177,4 +187,9 @@ func (s *Spreadsheet) commitEdit() {
 // edit is open.
 func (s *Spreadsheet) CancelEdit() { s.cancelEdit() }
 
-func (s *Spreadsheet) cancelEdit() { s.editor = nil }
+func (s *Spreadsheet) cancelEdit() {
+	if s.editor != nil {
+		s.MarkDirty()
+	}
+	s.editor = nil
+}

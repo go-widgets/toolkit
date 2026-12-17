@@ -25,6 +25,7 @@ import "github.com/go-widgets/painter"
 // two widgets — the sidebar is a plain Widget, not a mode of the Agenda.
 type AgendaSidebar struct {
 	Base
+	Damager
 	// Calendars is the shared list (see the type doc). Rows render + hit-test
 	// in this order.
 	Calendars []AgendaCalendar
@@ -214,6 +215,15 @@ func (s *AgendaSidebar) EditName(i int) {
 	s.editIndex = i
 	s.editEntry = NewEntry(s.Calendars[i].Name)
 	s.editEntry.SetFocused(true)
+	forwardDamage(s, s.editEntry)
+	s.MarkDirty()
+}
+
+// SetDamageSink attaches the host's sink and forwards the rename editor's damage
+// to it, in the sidebar's coordinates.
+func (s *AgendaSidebar) SetDamageSink(d DamageSink) {
+	s.Damager.SetDamageSink(d)
+	forwardDamage(s, s.editEntry)
 }
 
 // Editing returns the index of the calendar whose rename editor is open, or -1
@@ -242,11 +252,15 @@ func (s *AgendaSidebar) CommitEdit() {
 		}
 	}
 	s.editEntry = nil
+	s.MarkDirty()
 }
 
 // CancelEdit closes the rename editor without changing any Name. Safe (a no-op)
 // when no editor is open.
 func (s *AgendaSidebar) CancelEdit() {
+	if s.editEntry != nil {
+		s.MarkDirty()
+	}
 	s.editEntry = nil
 }
 
