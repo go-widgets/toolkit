@@ -186,10 +186,8 @@ func (lv *LogView) markAppended(a logScrollState, added int) {
 		lv.MarkDirty()
 		return
 	}
+	// The offset did not move, so no old row is above the viewport: y0 >= 0.
 	y0 := a.rows*rowH - b.offY
-	if y0 < 0 {
-		y0 = 0
-	}
 	y1 := b.rows*rowH - b.offY
 	if y1 > vp.H {
 		y1 = vp.H

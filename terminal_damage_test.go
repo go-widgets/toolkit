@@ -71,6 +71,25 @@ func TestTerminalScrolledBackViewStaysPutOnOutput(t *testing.T) {
 	expectRects(t, s) // the lines on display did not change
 }
 
+// Scrollback lines keep the width they had: after a resize the snapshot
+// truncates the wider ones and pads the narrower ones.
+func TestTerminalSnapshotNormalisesScrollbackWidths(t *testing.T) {
+	for _, cols := range []int{4, 12} {
+		tm, s := hostedTerm()
+		tm.Write([]byte("1\r\n2\r\n3\r\n4\r\n5\r\n6"))
+		tm.ScrollBy(2)
+		tm.Screen().Resize(cols, 4)
+		s.got = nil
+		tm.Write([]byte("\r\n7"))
+		var a, b termSnap
+		tm.capture(&a)
+		tm.capture(&b)
+		if len(a.cells) != cols*4 || a.cols != cols {
+			t.Fatalf("cols %d: snapshot has %d cells over %d cols", cols, len(a.cells), a.cols)
+		}
+	}
+}
+
 func TestTerminalScrollByDamagesAll(t *testing.T) {
 	tm, s := hostedTerm()
 	tm.Write([]byte("1\r\n2\r\n3\r\n4\r\n5"))

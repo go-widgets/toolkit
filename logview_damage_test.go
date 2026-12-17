@@ -62,6 +62,25 @@ func TestLogViewAppendBelowTheWindowDamagesTheScrollbar(t *testing.T) {
 	}
 }
 
+// A longer line widens the content while a horizontal bar is already shown:
+// the new row and the bar's track strip change, nothing else.
+func TestLogViewWiderLineDamagesTheHorizontalScrollbar(t *testing.T) {
+	lv, s := hostedLog(300, 200)
+	long := func(n int) string { return fmt.Sprintf("%*s", n, "x") }
+	lv.Append("t", LogInfo, long(100))
+	s.got = nil
+	lv.Append("t", LogInfo, long(200))
+	vp := lv.sv.localViewport()
+	rh, track := lv.rowHeight(), scrollbarTrack()
+	want := []Rect{
+		{X: 0, Y: rh, W: vp.W, H: rh},
+		{X: 0, Y: 200 - track, W: vp.W, H: track},
+	}
+	if len(s.got) != 2 || s.got[0] != want[0] || s.got[1] != want[1] {
+		t.Fatalf("got %v, want %v", s.got, want)
+	}
+}
+
 func TestLogViewEvictionDamagesAll(t *testing.T) {
 	lv, s := hostedLog(300, 200)
 	lv.MaxEntries = 2
