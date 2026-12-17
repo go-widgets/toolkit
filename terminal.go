@@ -34,6 +34,7 @@ import (
 type Terminal struct {
 	Base
 	focusState
+	Damager
 
 	// Palette overrides the 16 standard colours; an entry left zero (A==0)
 	// keeps xterm's default for that index.
@@ -65,6 +66,14 @@ type Terminal struct {
 	selA, selB vt.Pos
 	cellW      int
 	cellH      int
+
+	// writing is set while Write moves the scroll offset itself: that move keeps
+	// the view on the lines it shows, so Write reports the cells that changed
+	// instead of the whole widget. snap / snapNext / dmgLo / dmgHi are the
+	// buffers of that comparison, reused between writes.
+	writing        bool
+	snap, snapNext termSnap
+	dmgLo, dmgHi   []int
 }
 
 // NewTerminal returns a terminal over a new cols x rows screen keeping
@@ -87,18 +96,38 @@ func (t *Terminal) Screen() *vt.Screen {
 func (t *Terminal) ScrollOffset() *mvvm.Observable[int] {
 	if t.offset == nil {
 		t.offset = mvvm.NewObservable(0)
+		// Every line moves when the view scrolls, unless Write did it to stay put.
+		t.offset.Subscribe(func(int) {
+			if !t.writing {
+				t.MarkDirty()
+			}
+		})
 	}
 	return t.offset
 }
 
 // Write feeds program output to the screen. A view scrolled back stays on
 // the lines it shows; a view at the bottom follows the output.
+//
+// When the terminal is hosted, the cells the output changed (and the cursor's
+// old and new cell) are reported as one rectangle per changed row; output that
+// moves every row (a scroll) reports the whole widget. A host that writes to
+// [Terminal.Screen] directly must call MarkDirty itself.
 func (t *Terminal) Write(p []byte) (int, error) {
 	s := t.Screen()
+	hosted := t.DamageSink() != nil
+	if hosted {
+		t.capture(&t.snap)
+	}
 	before := s.ScrollbackLen()
+	t.writing = true
 	n, err := s.Write(p)
 	if off := t.ScrollOffset().Get(); off > 0 {
 		t.ScrollOffset().Set(min(off+s.ScrollbackLen()-before, s.ScrollbackLen()))
+	}
+	t.writing = false
+	if hosted {
+		t.markWritten()
 	}
 	return n, err
 }
@@ -118,7 +147,11 @@ func (t *Terminal) Selection() string {
 }
 
 // ClearSelection drops the selection.
-func (t *Terminal) ClearSelection() { t.hasSel, t.selecting = false, false }
+func (t *Terminal) ClearSelection() {
+	old := t.selState()
+	t.hasSel, t.selecting = false, false
+	t.markSelection(old)
+}
 
 // Copy puts the selection on the clipboard and reports whether there was one.
 func (t *Terminal) Copy() bool {
@@ -168,9 +201,13 @@ func (t *Terminal) send(s string) {
 // SetBounds places the terminal and refits the grid to as many cells as
 // the bounds hold (at least 1 x 1), telling OnResize when that changes it.
 func (t *Terminal) SetBounds(r Rect) {
+	old := t.Bounds()
 	t.Base.SetBounds(r)
 	t.bounded = true
 	t.refit()
+	if old.W != r.W || old.H != r.H { // a pure move is tracked by the scene
+		t.MarkDirty()
+	}
 }
 
 // SetCellSize pins an explicit per-cell pixel size, overriding the
@@ -183,6 +220,7 @@ func (t *Terminal) SetCellSize(w, h int) {
 	if t.bounded {
 		t.refit()
 	}
+	t.MarkDirty()
 }
 
 // SetFont sets this terminal's own font (any [Font], e.g. an OpenType face
@@ -194,6 +232,7 @@ func (t *Terminal) SetFont(f Font) *Base {
 	if t.bounded {
 		t.refit()
 	}
+	t.MarkDirty()
 	return &t.Base
 }
 
@@ -218,6 +257,16 @@ func (t *Terminal) SetPadding(px int) {
 	if t.bounded {
 		t.refit()
 	}
+	t.MarkDirty()
+}
+
+// SetFocused records focus and, when it changed, reports the terminal damaged
+// (the focus ring).
+func (t *Terminal) SetFocused(focused bool) {
+	if t.focused != focused {
+		t.focusState.SetFocused(focused)
+		t.MarkDirty()
+	}
 }
 
 // padding is the device-pixel gap between the frame and the grid.
@@ -238,6 +287,15 @@ func (t *Terminal) CellHeight() int { return t.cellH }
 // positive, else the font's advance and height) and refits the grid to the
 // bounds, telling OnResize when that changes the grid.
 func (t *Terminal) refit() {
+	oc, or := t.Screen().Size()
+	ow, oh, op := t.cellW, t.cellH, t.padDev
+	t.fit()
+	if nc, nr := t.Screen().Size(); nc != oc || nr != or || t.cellW != ow || t.cellH != oh || t.padDev != op {
+		t.MarkDirty() // every cell moved
+	}
+}
+
+func (t *Terminal) fit() {
 	r := t.Bounds()
 	t.cellW, t.cellH = t.pinW, t.pinH
 	if t.cellW <= 0 {
@@ -367,6 +425,7 @@ func (t *Terminal) Draw(p painter.Painter, theme *Theme) {
 	pad := t.padDev
 	cx, cy, vis := s.Cursor()
 	vis = vis && t.ScrollOffset().Get() == 0
+	clr, canClip := p.(painter.Clipper)
 	for row := 0; row < rows; row++ {
 		line := s.Line(first + row)
 		for col := 0; col < len(line) && col < cols; col++ {
@@ -383,7 +442,15 @@ func (t *Terminal) Draw(p painter.Painter, theme *Theme) {
 				fillRect(p, x, y, t.cellW, t.cellH, bg)
 			}
 			if c.Rune != 0 && c.Rune != ' ' && c.Attr&vt.Conceal == 0 {
+				// A glyph never leaves its own cell, whatever the font's metrics
+				// say: the damage of one cell is then exact.
+				if canClip {
+					clr.PushClip(painter.Rect{X: x, Y: y, W: t.cellW, H: t.cellH})
+				}
 				t.drawText(p, x, y, runeText(c.Rune), fg)
+				if canClip {
+					clr.PopClip()
+				}
 			}
 			if c.Attr&vt.Underline != 0 {
 				fillRect(p, x, y+t.cellH-1, t.cellW, 1, fg)
@@ -478,6 +545,12 @@ func (t *Terminal) OnEvent(ev Event) {
 	if t.Disabled().Get() {
 		return
 	}
+	old := t.selState()
+	t.onEvent(ev)
+	t.markSelection(old)
+}
+
+func (t *Terminal) onEvent(ev Event) {
 	switch ev.Kind {
 	case EventChar:
 		if ev.Code == "" {
