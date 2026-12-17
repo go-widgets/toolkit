@@ -159,13 +159,7 @@ func (s termSel) cols(line, cols int) (lo, hi int, ok bool) {
 // markSelection damages the cells whose highlight differs from old, the
 // selection before a change.
 func (t *Terminal) markSelection(old termSel) {
-	if t.DamageSink() == nil {
-		return
-	}
 	cur := t.selState()
-	if cur == old {
-		return
-	}
 	s := t.Screen()
 	cols, rows := s.Size()
 	first := s.ScrollbackLen() - t.ScrollOffset().Get()

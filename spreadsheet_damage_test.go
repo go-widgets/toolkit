@@ -197,3 +197,32 @@ func TestSpreadsheetUnhostedDamageAllocatesNothing(t *testing.T) {
 		t.Fatalf("unhosted sheet allocated %.1f objs/op", got)
 	}
 }
+
+// A cell scrolled out of view on any side, or only touching the grid's edge,
+// reports nothing (an empty rectangle would mean "everything").
+func TestSpreadsheetCellsOutsideTheViewReportNothing(t *testing.T) {
+	sp := NewSpreadsheet(20, 40)
+	sp.SetBounds(Rect{X: 0, Y: 0, W: spRowHdrW() + 3*spColW() + 8, H: spHeaderH() + 3*spRowH() + 8})
+	s := &recSink{}
+	sp.SetDamageSink(s)
+	sp.ScrollBy(5, 5)
+	s.got = nil
+	for _, c := range [][2]int{{4, 6}, {6, 4}, {4, 4}, {19, 6}, {6, 39}, {5 + 4, 5 + 4}} {
+		sp.markCell(c[0], c[1])
+	}
+	expectRects(t, s)
+	// markClipped with a cell that merely abuts the clip.
+	sp.markClipped(Rect{X: 10, Y: 0, W: 5, H: 5}, Rect{X: 0, Y: 0, W: 10, H: 10}, Rect{})
+	sp.markClipped(Rect{X: 0, Y: 10, W: 5, H: 5}, Rect{X: 0, Y: 0, W: 10, H: 10}, Rect{})
+	expectRects(t, s)
+}
+
+// An unhosted sheet does not look at its cells when one is set.
+func TestSpreadsheetUnhostedSetCellKeepsNoSnapshot(t *testing.T) {
+	sp := NewSpreadsheet(5, 6)
+	sp.SetBounds(Rect{W: 200, H: 150})
+	sp.SetCell(1, 1, "3")
+	if cap(sp.vals) != 0 {
+		t.Fatalf("unhosted SetCell snapshotted %d cells", cap(sp.vals))
+	}
+}

@@ -150,3 +150,55 @@ func TestTerminalUnhostedDamageAllocatesNothing(t *testing.T) {
 		t.Fatalf("unhosted terminal allocated %.1f objs/op", got)
 	}
 }
+
+// Without a known cell size nothing can be located: every report is the
+// whole widget, whichever of the two metrics is missing.
+func TestTerminalWithoutCellMetricsDamagesAll(t *testing.T) {
+	for name, set := range map[string]func(*Terminal){
+		"cellW": func(tm *Terminal) { tm.cellW = 0 },
+		"cellH": func(tm *Terminal) { tm.cellH = 0 },
+	} {
+		tm, s := hostedTerm()
+		set(tm)
+		tm.Write([]byte("ab"))
+		if len(s.got) != 1 || s.got[0] != (Rect{}) {
+			t.Errorf("%s write: got %v, want the whole widget", name, s.got)
+		}
+		s.got = nil
+		tm.selA, tm.selB, tm.hasSel = tpos(0, 1), tpos(0, 3), true
+		tm.markSelection(termSel{})
+		if len(s.got) != 1 || s.got[0] != (Rect{}) {
+			t.Errorf("%s selection: got %v, want the whole widget", name, s.got)
+		}
+	}
+}
+
+// A band that lies wholly outside the bounds, or only touches their edge,
+// reports nothing (and never an empty rectangle, which means "everything").
+func TestTerminalBandsOutsideTheBoundsReportNothing(t *testing.T) {
+	tm, s := hostedTerm() // 64 x 48 bounds, 8 x 12 cells
+	tm.markBand(0, 8, 8)  // starts exactly at the right edge
+	tm.markBand(0, 9, 9)  // beyond it
+	tm.markBand(4, 0, 0)  // starts exactly at the bottom edge
+	tm.markBand(5, 0, 0)  // beyond it
+	expectRects(t, s)
+	tm.markBand(0, 7, 9) // straddles the right edge: clipped
+	expectRects(t, s, Rect{X: 56, Y: 0, W: 8, H: 12})
+	tm.markBand(3, 0, 0)
+	expectRects(t, s, Rect{X: 0, Y: 36, W: 8, H: 12})
+}
+
+// Selection changes on an unhosted terminal allocate nothing either.
+func TestTerminalUnhostedSelectionAllocatesNothing(t *testing.T) {
+	tm := NewTerminal(8, 4, 10)
+	tm.SetPadding(0)
+	tm.SetCellSize(8, 12)
+	tm.SetBounds(Rect{W: 64, H: 48})
+	tm.ScrollOffset()
+	tm.Write([]byte("abcdefgh"))
+	old := termSel{}
+	tm.selA, tm.selB, tm.hasSel = tpos(0, 1), tpos(0, 3), true
+	if got := testing.AllocsPerRun(100, func() { tm.markSelection(old) }); got != 0 {
+		t.Fatalf("unhosted selection report allocated %.1f objs/op", got)
+	}
+}
