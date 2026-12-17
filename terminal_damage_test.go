@@ -202,3 +202,24 @@ func TestTerminalUnhostedSelectionAllocatesNothing(t *testing.T) {
 		t.Fatalf("unhosted selection report allocated %.1f objs/op", got)
 	}
 }
+
+// A selection is anchored to scrollback lines: when output pushes lines into
+// the scrollback it moves on screen even if no visible cell changed, so the
+// whole widget is reported; without a selection only the cursor moved.
+func TestTerminalSelectionAnchoredToScrollbackDamagesAllOnScroll(t *testing.T) {
+	tm, s := hostedTerm()
+	tm.Write([]byte("\x1b[4;1H")) // cursor on the last row of a blank screen
+	s.got = nil
+	tm.Write([]byte("\n")) // a blank line scrolls into the scrollback
+	for _, r := range s.got {
+		if r == (Rect{}) {
+			t.Fatalf("no selection: got the whole widget %v", s.got)
+		}
+	}
+	s.got = nil
+	tm.selA, tm.selB, tm.hasSel = tpos(2, 0), tpos(2, 3), true
+	tm.Write([]byte("\n"))
+	if len(s.got) != 1 || s.got[0] != (Rect{}) {
+		t.Fatalf("with a selection: got %v, want the whole widget", s.got)
+	}
+}
