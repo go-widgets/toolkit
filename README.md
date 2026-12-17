@@ -448,6 +448,14 @@ calling `Scene.Invalidate`:
   host that edits `Items` in place must call `MarkDirty()` (or
   `Scene.Invalidate`) itself: a later selection change no longer repaints rows
   it did not touch.
+- **`Table`, `TreeView` and `TreeTable`** report their own damage the same way:
+  a selection move (arrow key, click, `Selected().Set`, multi-select edit)
+  damages only the old and the new row, a cell edit damages its row, and scroll,
+  sort, column resize, expand/collapse, row removal or reorder, focus and the
+  drop indicator repaint the whole widget. Rows outside the window report
+  nothing, and rectangles are cut to the widget. A host that edits `Rows`,
+  `Columns` or a node's `Cells`/`Label`/`Children` in place must call
+  `MarkDirty()` (or `Scene.Invalidate`) itself.
 - **`TextView`** now reports its own damage: edits, selection, scroll, focus, IME
   preview, annotations, minimap marks and font. A caret move or blink damages
   only the two caret cells (the whole view when a `RowBackground` is set; the
