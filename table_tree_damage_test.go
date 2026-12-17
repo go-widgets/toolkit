@@ -147,6 +147,18 @@ func TestTableEditReportsItsRow(t *testing.T) {
 	}
 }
 
+func TestTableLineModelEditCommitReportsWholeWidget(t *testing.T) {
+	tb, s := damagedTable(5)
+	tb.Columns[0].Editable = true
+	tb.ShowSummary = true // a summary line makes it a line-model table
+	tb.BeginEdit(2, 0)
+	s.got = nil
+	tb.CommitEdit()
+	if !isWhole(s.got) || len(s.got) == 0 {
+		t.Fatalf("a line-model commit reported %v, want the whole widget", s.got)
+	}
+}
+
 func TestTableDamageUnhostedZeroAlloc(t *testing.T) {
 	tb := NewTable([]TableColumn{{Title: "A", Width: 80}}, [][]string{{"a"}, {"b"}, {"c"}})
 	tb.SetBounds(Rect{W: 200, H: 300})
