@@ -110,11 +110,21 @@ func TestTreeViewSelectRangeNeedsBothVisible(t *testing.T) {
 	a, b := root.Children[0], root.Children[2]
 	hidden := root.Children[1].Children[0] // under a collapsed parent
 	s.got = nil
-	tv.SelectRange(a, hidden)
+	// Without the guard the loop indexes row -1; report that as a failed
+	// assertion, not a crash.
+	noPanic := func(x, y *TreeNode) {
+		defer func() {
+			if r := recover(); r != nil {
+				t.Fatalf("SelectRange of a hidden node panicked: %v", r)
+			}
+		}()
+		tv.SelectRange(x, y)
+	}
+	noPanic(a, hidden)
 	if len(tv.SelectedNodes()) != 0 || len(s.got) != 0 {
 		t.Fatalf("a range ending on a hidden node selected %d nodes, reported %v", len(tv.SelectedNodes()), s.got)
 	}
-	tv.SelectRange(hidden, a)
+	noPanic(hidden, a)
 	if len(tv.SelectedNodes()) != 0 || len(s.got) != 0 {
 		t.Fatalf("a range starting on a hidden node selected %d nodes, reported %v", len(tv.SelectedNodes()), s.got)
 	}
