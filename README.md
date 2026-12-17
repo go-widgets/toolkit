@@ -473,6 +473,18 @@ calling `Scene.Invalidate`:
   (`prev := c.RowBackground; ...prev(i)`) must nil-check `prev`, and setting it
   to nil no longer hides the band: set `HighlightCurrentLine = false`. Keep the popup inside the editor bounds: an overlay drawn outside them
   is not damaged outside them.
+- **`LogView`**, **`Terminal`** and **`Spreadsheet`** report their own damage.
+  `LogView`: an append that does not scroll damages only the new rows (plus the
+  scrollbar strip when it grows); a scroll, eviction or resize damages the whole
+  view. `Terminal`: a write damages one band per changed row (first to last
+  changed cell, cursor cells included), a scroll or resize the whole view, a
+  selection change the cells whose highlight flipped. A host that writes to
+  `Screen()` directly or changes `Palette` calls `MarkDirty()` itself.
+  `Spreadsheet`: `SetCell` damages the visible cells whose value changed
+  (dependents included; the whole sheet past 8), a selection move the old and
+  new cell and their headers, an editor keystroke the edited cell, a scroll,
+  focus change or resize the whole sheet. The inline editor's own damage is not
+  forwarded (see the composite forwarding work).
 
 Rules: every call comes from the UI thread (the one that renders); embed ONE
 `Damager` per widget, at the shallowest depth (a wrapper around another

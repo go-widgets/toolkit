@@ -29,6 +29,9 @@ type Spreadsheet struct {
 	Base
 	Damager
 	focusState
+	Damager
+
+	vals []formula.Value // scratch for SetCell's before/after comparison
 
 	model                *formula.Model
 	cur                  formula.Ref // the active (selected) cell
@@ -83,7 +86,7 @@ func (s *Spreadsheet) Rows() int { return s.model.Rows() }
 // SetCell stores raw (a literal or a leading-"=" formula) in cell (col,row) and
 // recomputes every dependent cell. An out-of-bounds cell is a no-op.
 func (s *Spreadsheet) SetCell(col, row int, raw string) {
-	s.model.SetCell(formula.Ref{Col: col, Row: row}, raw)
+	s.setModelCell(formula.Ref{Col: col, Row: row}, raw)
 }
 
 // CellDisplay is the computed text shown in cell (col,row).
@@ -231,13 +234,26 @@ func (s *Spreadsheet) clampScroll() {
 
 // ScrollBy shifts the visible window by (dCol, dRow) cells, clamped.
 func (s *Spreadsheet) ScrollBy(dCol, dRow int) {
+	c0, r0 := s.scrollCol, s.scrollRow
 	s.scrollCol += dCol
 	s.scrollRow += dRow
 	s.clampScroll()
+	s.markScrolled(c0, r0)
 }
 
-func (s *Spreadsheet) scrollColTo(col int) { s.scrollCol = col; s.clampScroll() }
-func (s *Spreadsheet) scrollRowTo(row int) { s.scrollRow = row; s.clampScroll() }
+func (s *Spreadsheet) scrollColTo(col int) {
+	c0, r0 := s.scrollCol, s.scrollRow
+	s.scrollCol = col
+	s.clampScroll()
+	s.markScrolled(c0, r0)
+}
+
+func (s *Spreadsheet) scrollRowTo(row int) {
+	c0, r0 := s.scrollCol, s.scrollRow
+	s.scrollRow = row
+	s.clampScroll()
+	s.markScrolled(c0, r0)
+}
 
 // ensureVisible scrolls the minimum needed to bring the active cell into view.
 func (s *Spreadsheet) ensureVisible() {

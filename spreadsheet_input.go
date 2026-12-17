@@ -32,6 +32,7 @@ func (s *Spreadsheet) OnEvent(ev Event) {
 		switch ev.Kind {
 		case EventChar:
 			s.editor.OnEvent(ev)
+			s.markEditor()
 			return
 		case EventKeyDown:
 			switch ev.Code {
@@ -45,6 +46,7 @@ func (s *Spreadsheet) OnEvent(ev Event) {
 				s.moveCursor(1, 0)
 			default:
 				s.editor.OnEvent(ev)
+				s.markEditor()
 			}
 			return
 		case EventClick:
@@ -67,8 +69,7 @@ func (s *Spreadsheet) OnEvent(ev Event) {
 			return
 		}
 		if ref, ok := s.cellAt(ev.X, ev.Y); ok {
-			s.cur = ref
-			s.ensureVisible()
+			s.setCursor(ref)
 		}
 	case EventMouseDrag:
 		gv, okv := s.vscrollGeom()
@@ -132,8 +133,7 @@ func (s *Spreadsheet) moveCursor(dCol, dRow int) {
 	if row >= s.model.Rows() {
 		row = s.model.Rows() - 1
 	}
-	s.cur = formula.Ref{Col: col, Row: row}
-	s.ensureVisible()
+	s.setCursor(formula.Ref{Col: col, Row: row})
 }
 
 // BeginEdit opens an inline editor over the active cell, seeded with its current
@@ -155,7 +155,7 @@ func (s *Spreadsheet) openEditor(seed string) {
 	e.SetFocused(true)
 	s.editor = e
 	forwardDamage(s, e)
-	s.MarkDirty()
+	s.markEditor()
 }
 
 // SetDamageSink attaches the host's sink and forwards the cell editor's damage
@@ -176,8 +176,9 @@ func (s *Spreadsheet) commitEdit() {
 	}
 	raw := s.editor.Text().Get()
 	s.editor = nil
-	s.MarkDirty()
-	s.model.SetCell(s.cur, raw)
+	if !s.setModelCell(s.cur, raw) {
+		s.markEditor() // the editor overlay is gone though the value did not change
+	}
 	if s.OnCellChange != nil {
 		s.OnCellChange(s.cur, raw)
 	}
@@ -189,7 +190,7 @@ func (s *Spreadsheet) CancelEdit() { s.cancelEdit() }
 
 func (s *Spreadsheet) cancelEdit() {
 	if s.editor != nil {
-		s.MarkDirty()
+		s.editor = nil
+		s.markEditor()
 	}
-	s.editor = nil
 }

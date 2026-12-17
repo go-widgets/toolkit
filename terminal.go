@@ -37,7 +37,8 @@ type Terminal struct {
 	Damager
 
 	// Palette overrides the 16 standard colours; an entry left zero (A==0)
-	// keeps xterm's default for that index.
+	// keeps xterm's default for that index. Changing it is not reported: call
+	// MarkDirty afterwards (as after writing to Screen() directly).
 	Palette [16]RGBA
 
 	// OnInput receives the bytes the user typed (keys, pastes).
