@@ -82,6 +82,22 @@ func TestGroupedTableSelectionMoveAllocsDoNotGrowWithRows(t *testing.T) {
 	}
 }
 
+// An unhosted grouped table must not build its line list for a selection move
+// that nobody listens to.
+func TestUnhostedGroupedTableSelectionMoveDoesNotAllocate(t *testing.T) {
+	tb, _ := damagedTable(200)
+	tb.GroupBy = 0
+	tb.SetBounds(Rect{W: 200, H: scaled(TableHeaderHeight) + 10*tb.rowH()})
+	tb.SetDamageSink(nil)
+	i := 0
+	if a := testing.AllocsPerRun(50, func() {
+		i++
+		tb.Selected().Set(i % 5)
+	}); a != 0 {
+		t.Fatalf("an unhosted selection move allocated %v times", a)
+	}
+}
+
 // Draw clamps a stale ScrollRow itself; that frame already paints the clamped
 // window, so the clamp must not report damage (one extra full frame).
 func TestTreeDrawClampDoesNotReportDamage(t *testing.T) {
