@@ -178,6 +178,24 @@ func TestVirtualListInvalidateHeights(t *testing.T) {
 	}
 }
 
+// The offset a taller viewport leaves out of range is clamped BEFORE the top
+// row is located, so the row that was really on top stays on top.
+func TestVirtualListInvalidateHeightsAfterTheViewportGrew(t *testing.T) {
+	rowH := 10
+	m := mvvm.NewObservableList(make([]int, 30)...)
+	l := NewVirtualList(m, func(int) int { return rowH },
+		func(painter.Painter, *toolkit.Theme, toolkit.Rect, int, int) {})
+	l.SetBounds(toolkit.Rect{W: 50, H: 50})
+	l.ScrollTo(250) // the bottom: row 25 on top
+	l.ScrollOffset = 250
+	l.SetBounds(toolkit.Rect{W: 50, H: 100}) // the bottom is now row 20
+	rowH = 20
+	l.InvalidateHeights()
+	if want := 20 * 20; l.ScrollOffset != want {
+		t.Errorf("ScrollOffset = %d, want %d (row 20, the one on top once clamped)", l.ScrollOffset, want)
+	}
+}
+
 // A row just past the end of a short list is not a row, even where the viewport
 // has room for it; the same holds for a list of varying heights.
 func TestVirtualListRowRectPastTheEnd(t *testing.T) {

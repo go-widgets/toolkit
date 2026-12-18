@@ -460,8 +460,8 @@ calling `Scene.Invalidate`:
   and the row it reached (`RowRect(i)` gives the local rectangle, clipped to the
   viewport). `RowHeight` is re-read on a `Set` for the replaced row only: if it
   depends on state outside the item, call `InvalidateHeights()` after that
-  state changes: it re-reads every row height, keeps the top row in place and
-  damages the whole list.
+  state changes: it re-reads every row height, keeps the same top row (the
+  offset inside it is clamped to its new height) and damages the whole list.
 - **`virtual.VirtualGrid`** reports its own damage too: scrolling through
   `ScrollTo`/`ScrollBy`/`ScrollByRows` or the wheel, and every model change
   (replacing one item damages only its cell). Writing the exported

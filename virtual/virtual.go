@@ -450,7 +450,8 @@ func (v *VirtualList[T]) onChange(ev mvvm.ListEvent[T]) {
 }
 
 // InvalidateHeights re-reads RowHeight for every row of the current Model,
-// rebuilds the height index, keeps the same content at the top of the viewport
+// rebuilds the height index, keeps the same top ROW (the offset inside it is
+// clamped to the row's new height, and the whole offset to the new content)
 // and reports the whole widget as damaged. Call it after state that RowHeight
 // reads, other than the item itself, has changed (a width, a font, a
 // collapsed flag): a Set that leaves its own row's height alone does not
