@@ -35,6 +35,12 @@ type TreeNode struct {
 type TreeView struct {
 	Base
 	focusState
+	// Damager reports the view's own changes to the host: a selection move or a
+	// change of the multi-select set damages the rows involved (the whole view
+	// past eight), a scroll, an expand/collapse, a removal or a focus change the
+	// whole view. A host that edits Root, a node's Label or Children in place
+	// must call MarkDirty (or Scene.Invalidate) itself.
+	Damager
 	Root       *TreeNode
 	OnActivate func(node *TreeNode)
 	RowHeight  int // default 18
@@ -89,6 +95,9 @@ type TreeView struct {
 	// via the [TreeView.Selected] accessor — there is no settable
 	// Selected field. The zero value is nil (no selection).
 	selected *mvvm.Observable[*TreeNode]
+	// selPrev is the node selected before the latest change, so the subscriber
+	// can damage the row the cursor left.
+	selPrev *TreeNode
 
 	// scrollRow is the reactive scroll position (top visible row index)
 	// as a shared [mvvm.Observable], exposed via [TreeView.ScrollRow].
@@ -97,6 +106,9 @@ type TreeView struct {
 	// arithmetic on it. When the whole tree fits in Bounds().H it is 0,
 	// painting byte-identically to a TreeView with no virtualization.
 	scrollRow *mvvm.Observable[int]
+	// drawing is true while Draw clamps ScrollRow: that frame already paints the
+	// clamped window, so the change must not ask for another one.
+	drawing bool
 
 	// selectionSet is the multi-select set. Only consulted when
 	// MultiSelect is true. The Selected anchor node is used as the
@@ -138,9 +150,119 @@ func NewTreeView(root *TreeNode) *TreeView {
 	// scale of the moment the tree was built, so a window dragged to the other
 	// display kept rows of the old display's height.
 	t := &TreeView{Root: root}
-	t.selected = mvvm.NewObservable[*TreeNode](nil)
-	t.scrollRow = mvvm.NewObservable(0)
+	t.initSelected()
+	t.initScroll()
 	return t
+}
+
+// initSelected and initScroll create the two observables and wire them to the
+// damage sink.
+func (t *TreeView) initSelected() {
+	t.selected = mvvm.NewObservable[*TreeNode](nil)
+	t.selPrev = nil
+	t.selected.Subscribe(func(n *TreeNode) {
+		// Only the row the cursor left and the row it reached change on screen. A
+		// move that scrolls reports the whole view through the scroll observable.
+		old := t.selPrev
+		t.selPrev = n
+		t.markNodeRow(old)
+		t.markNodeRow(n)
+	})
+}
+
+func (t *TreeView) initScroll() {
+	t.scrollRow = mvvm.NewObservable(0)
+	t.scrollRow.Subscribe(func(int) {
+		if !t.drawing {
+			t.MarkDirty()
+		}
+	})
+}
+
+// rowRect is the widget-local rectangle Draw fills for flattened row idx, and
+// false when that row is not on screen. Callers flatten() first. It mirrors
+// Draw: the full width minus the scrollbar gutter while windowed, the last row
+// cut at the bottom edge.
+func (t *TreeView) rowRect(idx int) (Rect, bool) {
+	if t.DamageSink() == nil { // nobody to tell, so no rectangle to compute
+		return Rect{}, false
+	}
+	total := len(t.rows)
+	wr := t.windowRows()
+	windowed := wr > 0 && total > wr
+	start, end := 0, total
+	if windowed {
+		start = t.clampScrollRow(t.ScrollRow().Get(), total, wr)
+		end = start + wr
+	}
+	if idx < start || idx >= end {
+		return Rect{}, false
+	}
+	b := t.Bounds()
+	w := b.W
+	if windowed {
+		w -= scrollGutter()
+	}
+	return localRowRect(b, (idx-start)*t.rowHeight(), w, t.rowHeight())
+}
+
+// markNodeRow reports the row showing n damaged, when it is on screen.
+func (t *TreeView) markNodeRow(n *TreeNode) {
+	if n == nil || t.DamageSink() == nil {
+		return
+	}
+	t.flatten()
+	if r, ok := t.rowRect(t.rowOf(n)); ok {
+		t.MarkDirtyRect(r)
+	}
+}
+
+// snapshotSet is a copy of the multi-select set when the view has a sink to
+// report to, and nil (nothing to copy) when it has not.
+func (t *TreeView) snapshotSet() map[*TreeNode]bool {
+	if t.DamageSink() == nil {
+		return nil
+	}
+	cp := make(map[*TreeNode]bool, len(t.selectionSet))
+	for n := range t.selectionSet {
+		cp[n] = true
+	}
+	return cp
+}
+
+// markSetDiff reports the rows whose membership in the multi-select set differs
+// from before (a snapshotSet), or the whole view when there are many.
+func (t *TreeView) markSetDiff(before map[*TreeNode]bool) {
+	if t.DamageSink() == nil {
+		return
+	}
+	var changed []*TreeNode
+	for n := range before {
+		if !t.selectionSet[n] {
+			changed = append(changed, n)
+		}
+	}
+	for n := range t.selectionSet {
+		if !before[n] {
+			changed = append(changed, n)
+		}
+	}
+	if len(changed) > maxRowReports {
+		t.MarkDirty()
+		return
+	}
+	for _, n := range changed {
+		t.markNodeRow(n)
+	}
+}
+
+// SetFocused records focus and, when it changed, reports the view damaged (the
+// focus ring).
+func (t *TreeView) SetFocused(focused bool) {
+	if t.focused != focused {
+		t.focused = focused
+		t.MarkDirty()
+	}
 }
 
 // Selected is the current single (anchor) selection as a shared
@@ -149,7 +271,7 @@ func NewTreeView(root *TreeNode) *TreeView {
 // SetSelection Sets it (notifying subscribers); the zero value is nil.
 func (t *TreeView) Selected() *mvvm.Observable[*TreeNode] {
 	if t.selected == nil {
-		t.selected = mvvm.NewObservable[*TreeNode](nil)
+		t.initSelected()
 	}
 	return t.selected
 }
@@ -161,7 +283,7 @@ func (t *TreeView) Selected() *mvvm.Observable[*TreeNode] {
 // it. When the whole tree fits in Bounds().H it is 0.
 func (t *TreeView) ScrollRow() *mvvm.Observable[int] {
 	if t.scrollRow == nil {
-		t.scrollRow = mvvm.NewObservable(0)
+		t.initScroll()
 	}
 	return t.scrollRow
 }
@@ -384,8 +506,10 @@ func (t *TreeView) extendSelection(code string) {
 // nothing. Shift means "the range from the anchor to here", which is a
 // statement about what IS selected and not about what to add.
 func (t *TreeView) selectRangeOnly(a, b *TreeNode) {
+	before := t.snapshotSet()
 	t.selectionSet = nil
-	t.SelectRange(a, b)
+	t.selectRange(a, b)
+	t.markSetDiff(before)
 }
 
 // rowOf is n's index in the visible flattened order, or -1 when it is not
@@ -430,12 +554,14 @@ func (t *TreeView) scrollToRow(idx int) {
 // rather than to the key path, so a host wiring an Edit ▸ Select All menu item
 // needs to ask for it directly.
 func (t *TreeView) SelectAll() {
+	before := t.snapshotSet()
 	t.flatten()
 	t.selectionSet = make(map[*TreeNode]bool, len(t.rows))
 	for _, row := range t.rows {
 		t.selectionSet[row.node] = true
 	}
 	t.extendTo = nil
+	t.markSetDiff(before)
 }
 
 // cursorRow returns the flattened-row index of Selected, or -1 when nothing is
@@ -497,6 +623,7 @@ func (t *TreeView) expandOrDescend(cur int) {
 	}
 	if !node.Expanded {
 		node.Expanded = true
+		t.MarkDirty()
 		t.flatten()
 		t.ScrollRow().Set(t.clampScrollRow(t.ScrollRow().Get(), len(t.rows), t.windowRows()))
 		return
@@ -517,6 +644,7 @@ func (t *TreeView) collapseOrParent(cur int) {
 	node := t.rows[cur].node
 	if len(node.Children) > 0 && node.Expanded {
 		node.Expanded = false
+		t.MarkDirty()
 		t.flatten()
 		t.ScrollRow().Set(t.clampScrollRow(t.ScrollRow().Get(), len(t.rows), t.windowRows()))
 		return
@@ -557,10 +685,12 @@ func (t *TreeView) SelectedNodes() []*TreeNode {
 // SetSelection replaces the multi-select set with nodes. The last
 // node (if any) becomes the anchor (Selected).
 func (t *TreeView) SetSelection(nodes ...*TreeNode) {
+	before := t.snapshotSet()
 	t.selectionSet = make(map[*TreeNode]bool, len(nodes))
 	for _, n := range nodes {
 		t.selectionSet[n] = true
 	}
+	t.markSetDiff(before)
 	if len(nodes) > 0 {
 		t.Selected().Set(nodes[len(nodes)-1])
 	}
@@ -569,7 +699,9 @@ func (t *TreeView) SetSelection(nodes ...*TreeNode) {
 // ClearSelection empties the multi-select set. Selected (the anchor)
 // is left untouched.
 func (t *TreeView) ClearSelection() {
+	before := t.snapshotSet()
 	t.selectionSet = nil
+	t.markSetDiff(before)
 }
 
 // ToggleSelect flips n's membership in the multi-select set.
@@ -585,6 +717,7 @@ func (t *TreeView) ToggleSelect(n *TreeNode) {
 	} else {
 		t.selectionSet[n] = true
 	}
+	t.markNodeRow(n)
 }
 
 // SelectRange selects every node between a + b (inclusive) over the
@@ -602,6 +735,13 @@ func (t *TreeView) ToggleSelect(n *TreeNode) {
 // is a subset of what is already there. The keyboard extension therefore uses
 // selectRangeOnly instead of changing this.
 func (t *TreeView) SelectRange(a, b *TreeNode) {
+	before := t.snapshotSet()
+	t.selectRange(a, b)
+	t.markSetDiff(before)
+}
+
+// selectRange is SelectRange without the damage report.
+func (t *TreeView) selectRange(a, b *TreeNode) {
 	t.flatten()
 	ai, bi := -1, -1
 	for i, row := range t.rows {
@@ -639,7 +779,9 @@ func (t *TreeView) Draw(p painter.Painter, theme *Theme) {
 	wr := t.windowRows()
 	windowed := wr > 0 && total > wr
 	scroll := t.clampScrollRow(t.ScrollRow().Get(), total, wr)
+	t.drawing = true
 	t.ScrollRow().Set(scroll)
+	t.drawing = false
 
 	rowW := r.W
 	if windowed {
@@ -828,7 +970,11 @@ func (t *TreeView) Remove(n *TreeNode) bool {
 	if n == nil || t.Root == nil || n == t.Root {
 		return false
 	}
-	return removeTreeChild(t.Root, n)
+	if removeTreeChild(t.Root, n) {
+		t.MarkDirty()
+		return true
+	}
+	return false
 }
 
 // removeTreeChild removes target from parent's subtree (depth-first), returning
@@ -904,6 +1050,7 @@ func (t *TreeView) OnEvent(ev Event) {
 	chevronX := row.depth*scaled(TreeIndentW) + scaled(4)
 	if ev.X >= chevronX-scaled(3) && ev.X < chevronX+scaled(8) && len(row.node.Children) > 0 {
 		row.node.Expanded = !row.node.Expanded
+		t.MarkDirty()
 		// Toggling a subtree can shrink (collapse) or grow (expand) the
 		// visible row count out from under ScrollRow: re-flatten +
 		// re-clamp so it never points past the new end of the list.

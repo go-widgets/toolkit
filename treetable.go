@@ -66,6 +66,11 @@ type TreeTableNode struct {
 type TreeTable struct {
 	Base
 	focusState
+	// Damager reports the table's own changes to the host: a selection move
+	// damages the two rows involved, a scroll, an expand/collapse, a removal or a
+	// focus change the whole widget. A host that edits Root, Columns or a node's
+	// cells in place must call MarkDirty (or Scene.Invalidate) itself.
+	Damager
 	// Columns are the header cells. A zero Width means "auto" — the
 	// column claims an equal share of whatever pixel budget is left
 	// after the fixed-Width columns, same rule as Table.Columns.
@@ -81,6 +86,12 @@ type TreeTable struct {
 	// There is no settable Selected / ScrollRow field.
 	selected  *mvvm.Observable[*TreeTableNode]
 	scrollRow *mvvm.Observable[int]
+	// drawing is true while Draw clamps ScrollRow: that frame already paints the
+	// clamped window, so the change must not ask for another one.
+	drawing bool
+	// selPrev is the node selected before the latest change, so the subscriber
+	// can damage the row the cursor left.
+	selPrev *TreeTableNode
 
 	// rows is a transient flat list of (node, depth) pairs computed on
 	// every Draw + OnEvent so hit-tests + paint share one definition of
@@ -109,9 +120,85 @@ const TreeTableRowHeight = 22
 // currently-visible row.
 func (t *TreeTable) Selected() *mvvm.Observable[*TreeTableNode] {
 	if t.selected == nil {
-		t.selected = mvvm.NewObservable[*TreeTableNode](nil)
+		t.initSelected()
 	}
 	return t.selected
+}
+
+// initSelected and initScroll create the two observables and wire them to the
+// damage sink.
+func (t *TreeTable) initSelected() {
+	t.selected = mvvm.NewObservable[*TreeTableNode](nil)
+	t.selPrev = nil
+	t.selected.Subscribe(func(n *TreeTableNode) {
+		// Only the row the cursor left and the row it reached change on screen. A
+		// move that scrolls reports the whole widget through the scroll observable.
+		old := t.selPrev
+		t.selPrev = n
+		t.markNodeRow(old)
+		t.markNodeRow(n)
+	})
+}
+
+func (t *TreeTable) initScroll() {
+	t.scrollRow = mvvm.NewObservable(0)
+	t.scrollRow.Subscribe(func(int) {
+		if !t.drawing {
+			t.MarkDirty()
+		}
+	})
+}
+
+// rowRect is the widget-local rectangle Draw fills for flattened row idx, and
+// false when that row is not on screen. Callers flatten() first. It mirrors
+// Draw: below the header, the body width minus the scrollbar track while
+// windowed, the last row cut at the bottom edge.
+func (t *TreeTable) rowRect(idx int) (Rect, bool) {
+	if t.DamageSink() == nil { // nobody to tell, so no rectangle to compute
+		return Rect{}, false
+	}
+	total := len(t.rows)
+	wr := t.bodyVisibleRows()
+	windowed := wr > 0 && total > wr
+	start, end := 0, total
+	if windowed {
+		start = t.clampScrollRow(t.ScrollRow().Get(), total, wr)
+		end = start + wr
+	}
+	if idx < start || idx >= end {
+		return Rect{}, false
+	}
+	b := t.Bounds()
+	w := b.W
+	if windowed {
+		w -= scrollbarTrack()
+	}
+	return localRowRect(b, scaled(TreeTableHeaderHeight)+(idx-start)*t.rowH(), w, t.rowH())
+}
+
+// markNodeRow reports the row showing n damaged, when it is on screen.
+func (t *TreeTable) markNodeRow(n *TreeTableNode) {
+	if n == nil || t.DamageSink() == nil {
+		return
+	}
+	t.flatten()
+	for i, row := range t.rows {
+		if row.node == n {
+			if r, ok := t.rowRect(i); ok {
+				t.MarkDirtyRect(r)
+			}
+			return
+		}
+	}
+}
+
+// SetFocused records focus and, when it changed, reports the table damaged (the
+// focus ring).
+func (t *TreeTable) SetFocused(focused bool) {
+	if t.focused != focused {
+		t.focused = focused
+		t.MarkDirty()
+	}
 }
 
 // ScrollRow is the index, into the current visible-flattened node list, of the
@@ -121,7 +208,7 @@ func (t *TreeTable) Selected() *mvvm.Observable[*TreeTableNode] {
 // fits in Bounds().H, ScrollRow==0 paints every row.
 func (t *TreeTable) ScrollRow() *mvvm.Observable[int] {
 	if t.scrollRow == nil {
-		t.scrollRow = mvvm.NewObservable(0)
+		t.initScroll()
 	}
 	return t.scrollRow
 }
@@ -130,8 +217,8 @@ func (t *TreeTable) ScrollRow() *mvvm.Observable[int] {
 // nodes.
 func NewTreeTable(cols []TreeTableColumn, root []*TreeTableNode) *TreeTable {
 	t := &TreeTable{Columns: cols, Root: root}
-	t.selected = mvvm.NewObservable[*TreeTableNode](nil)
-	t.scrollRow = mvvm.NewObservable(0)
+	t.initSelected()
+	t.initScroll()
 	return t
 }
 
@@ -308,6 +395,7 @@ func (t *TreeTable) expandOrDescend(cur int) {
 	}
 	if !node.Expanded {
 		node.Expanded = true
+		t.MarkDirty()
 		t.flatten()
 		t.ScrollRow().Set(t.clampScrollRow(t.ScrollRow().Get(), len(t.rows), t.bodyVisibleRows()))
 		return
@@ -327,6 +415,7 @@ func (t *TreeTable) collapseOrParent(cur int) {
 	node := t.rows[cur].node
 	if len(node.Children) > 0 && node.Expanded {
 		node.Expanded = false
+		t.MarkDirty()
 		t.flatten()
 		t.ScrollRow().Set(t.clampScrollRow(t.ScrollRow().Get(), len(t.rows), t.bodyVisibleRows()))
 		return
@@ -424,7 +513,9 @@ func (t *TreeTable) Draw(p painter.Painter, theme *Theme) {
 	total := len(t.rows)
 	wr := t.bodyVisibleRows()
 	windowed := wr > 0 && total > wr
+	t.drawing = true
 	t.ScrollRow().Set(t.clampScrollRow(t.ScrollRow().Get(), total, wr))
+	t.drawing = false
 
 	bodyW := r.W
 	if windowed {
@@ -606,9 +697,11 @@ func (t *TreeTable) Remove(n *TreeTableNode) bool {
 	for i, c := range t.Root {
 		if c == n {
 			t.Root = append(t.Root[:i], t.Root[i+1:]...)
+			t.MarkDirty()
 			return true
 		}
 		if removeTreeTableChild(c, n) {
+			t.MarkDirty()
 			return true
 		}
 	}
@@ -689,6 +782,7 @@ func (t *TreeTable) OnEvent(ev Event) {
 	chevronX := row.depth*scaled(TreeIndentW) + scaled(4)
 	if ev.X >= chevronX-scaled(3) && ev.X < chevronX+scaled(8) && len(row.node.Children) > 0 {
 		row.node.Expanded = !row.node.Expanded
+		t.MarkDirty()
 		t.flatten()
 		t.ScrollRow().Set(t.clampScrollRow(t.ScrollRow().Get(), len(t.rows), t.bodyVisibleRows()))
 		return
