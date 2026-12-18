@@ -138,6 +138,46 @@ func TestVirtualListRowRect(t *testing.T) {
 	}
 }
 
+// RowHeight reading state outside the item is picked up by InvalidateHeights,
+// which keeps the top row where it was and reports the whole widget; until
+// then the index holds the stale heights.
+func TestVirtualListInvalidateHeights(t *testing.T) {
+	rowH := 10
+	m := mvvm.NewObservableList(make([]int, 30)...)
+	l := NewVirtualList(m, func(int) int { return rowH },
+		func(painter.Painter, *toolkit.Theme, toolkit.Rect, int, int) {})
+	l.SetBounds(toolkit.Rect{W: 50, H: 50})
+	s := &rectSink{}
+	l.SetDamageSink(s)
+	l.ScrollTo(73) // row 7, 3 px in
+
+	rowH = 20
+	if r, ok := l.RowRect(8); !ok || r.H != 10 {
+		t.Fatalf("before InvalidateHeights, RowRect(8) = %v, %v; want the stale height 10", r, ok)
+	}
+	s.got = nil
+	l.InvalidateHeights()
+	if len(s.got) != 1 || s.got[0] != (toolkit.Rect{}) {
+		t.Fatalf("damage = %v, want the whole widget", s.got)
+	}
+	if want := 7*20 + 3; l.ScrollOffset != want {
+		t.Errorf("ScrollOffset = %d, want %d (row 7 still on top, 3 px in)", l.ScrollOffset, want)
+	}
+	if r, ok := l.RowRect(8); !ok || r.H != 20 || r.Y != 17 {
+		t.Errorf("RowRect(8) = %v, %v; want Y 17, H 20", r, ok)
+	}
+	if first, count := l.VisibleRange(); first != 7 || count != 3 {
+		t.Errorf("VisibleRange = %d, %d; want 7, 3", first, count)
+	}
+
+	// Rows shrinking under a deep scroll clamp the offset to the new content.
+	rowH = 1
+	l.InvalidateHeights()
+	if l.ScrollOffset != 0 {
+		t.Errorf("ScrollOffset = %d after the content fell short of the viewport, want 0", l.ScrollOffset)
+	}
+}
+
 // A row just past the end of a short list is not a row, even where the viewport
 // has room for it; the same holds for a list of varying heights.
 func TestVirtualListRowRectPastTheEnd(t *testing.T) {

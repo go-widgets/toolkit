@@ -221,8 +221,8 @@ type VirtualList[T any] struct {
 	// i, for row i alone: a changed height there rebuilds the index, an
 	// unchanged one damages only row i. A RowHeight that also depends on state
 	// outside the item (a width, a font, a collapsed flag of another row) is NOT
-	// re-read when an item is replaced: after such state changes, assign a
-	// different Model (which rebuilds the index) and call MarkDirty.
+	// re-read when an item is replaced: after such state changes, call
+	// InvalidateHeights.
 	RowHeight func(i int) int
 	// Render draws one row into rectangle r (its exact on-screen span). It is
 	// invoked only for rows currently in the viewport.
@@ -447,6 +447,22 @@ func (v *VirtualList[T]) onChange(ev mvvm.ListEvent[T]) {
 	v.idx = buildIndex(v.modelLen(), v.rowHeightFn())
 	v.ScrollOffset = v.clampOffset(v.idx.prefix(top) + rem)
 	v.MarkDirty() // rows came, went or moved
+}
+
+// InvalidateHeights re-reads RowHeight for every row of the current Model,
+// rebuilds the height index, keeps the same content at the top of the viewport
+// and reports the whole widget as damaged. Call it after state that RowHeight
+// reads, other than the item itself, has changed (a width, a font, a
+// collapsed flag): a Set that leaves its own row's height alone does not
+// re-read the others.
+func (v *VirtualList[T]) InvalidateHeights() {
+	v.ensure()
+	off := v.clampOffset(v.ScrollOffset)
+	top := v.idx.locate(off)
+	rem := off - v.idx.prefix(top)
+	v.idx = buildIndex(v.modelLen(), v.rowHeightFn())
+	v.ScrollOffset = v.clampOffset(v.idx.prefix(top) + rem)
+	v.MarkDirty()
 }
 
 // RowRect is the rectangle row i occupies in the list's local coordinates
