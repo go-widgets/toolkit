@@ -215,6 +215,14 @@ type VirtualList[T any] struct {
 	// RowHeight returns row i's pixel height. A constant function yields the
 	// uniform O(1) fast path; a varying one drives the Fenwick index. nil means
 	// a uniform DefaultRowHeight.
+	//
+	// RowHeight is read when the height index is built (a first draw, a model
+	// insert, remove, move or reset, or a new Model) and, on a replace of item
+	// i, for row i alone: a changed height there rebuilds the index, an
+	// unchanged one damages only row i. A RowHeight that also depends on state
+	// outside the item (a width, a font, a collapsed flag of another row) is NOT
+	// re-read when an item is replaced: after such state changes, call
+	// InvalidateHeights.
 	RowHeight func(i int) int
 	// Render draws one row into rectangle r (its exact on-screen span). It is
 	// invoked only for rows currently in the viewport.
@@ -406,6 +414,14 @@ func (v *VirtualList[T]) VisibleRange() (first, count int) {
 // content stays on screen (an insert/remove above the viewport does not make
 // the visible rows jump). A Reset scrolls back to the top.
 func (v *VirtualList[T]) onChange(ev mvvm.ListEvent[T]) {
+	if ev.Kind == mvvm.ListReplace && ev.Index >= 0 && ev.Index < v.idx.n && v.idx.n == v.modelLen() &&
+		norm(v.rowHeightFn()(ev.Index)) == v.idx.heightAt(ev.Index) {
+		// One row's item changed and its height did not, so nothing moved: the index
+		// and the offset stay as they are and only that row is repainted. (RowHeight
+		// may read the item, so a changed height takes the rebuild path below.)
+		v.MarkRowDirty(ev.Index)
+		return
+	}
 	off := v.clampOffset(v.ScrollOffset)
 	top := v.idx.locate(off)
 	rem := off - v.idx.prefix(top)
@@ -431,6 +447,71 @@ func (v *VirtualList[T]) onChange(ev mvvm.ListEvent[T]) {
 	v.idx = buildIndex(v.modelLen(), v.rowHeightFn())
 	v.ScrollOffset = v.clampOffset(v.idx.prefix(top) + rem)
 	v.MarkDirty() // rows came, went or moved
+}
+
+// InvalidateHeights re-reads RowHeight for every row of the current Model,
+// rebuilds the height index, keeps the same top ROW (the offset inside it is
+// clamped to the row's new height, and the whole offset to the new content)
+// and reports the whole widget as damaged. Call it after state that RowHeight
+// reads, other than the item itself, has changed (a width, a font, a
+// collapsed flag): a Set that leaves its own row's height alone does not
+// re-read the others.
+func (v *VirtualList[T]) InvalidateHeights() {
+	v.ensure()
+	off := v.clampOffset(v.ScrollOffset)
+	top := v.idx.locate(off)
+	rem := off - v.idx.prefix(top)
+	v.idx = buildIndex(v.modelLen(), v.rowHeightFn())
+	if h := v.idx.prefix(top+1) - v.idx.prefix(top); rem >= h {
+		rem = max(h-1, 0) // the row shrank: stay inside it
+	}
+	v.ScrollOffset = v.clampOffset(v.idx.prefix(top) + rem)
+	v.MarkDirty()
+}
+
+// RowRect is the rectangle row i occupies in the list's local coordinates
+// (origin at the top-left corner of Bounds()), clipped to the viewport. ok is
+// false for a row that is not in the model, has no height, or is scrolled out
+// of view.
+func (v *VirtualList[T]) RowRect(i int) (r toolkit.Rect, ok bool) {
+	v.ensure()
+	if i < 0 || i >= v.idx.n {
+		return toolkit.Rect{}, false
+	}
+	// The height is read straight from the index (heightAt would answer 0 for
+	// a stray row), so the range check above is the only thing that keeps
+	// a row past the end from being reported.
+	h := v.idx.rowH
+	if !v.idx.uniform {
+		h = v.idx.heights[i]
+	}
+	b := v.Bounds()
+	r = toolkit.Rect{
+		Y: v.idx.prefix(i) - v.clampOffset(v.ScrollOffset),
+		W: b.W,
+		H: h,
+	}
+	if r.Y < 0 {
+		r.H += r.Y
+		r.Y = 0
+	}
+	if r.Y+r.H > b.H {
+		r.H = b.H - r.Y
+	}
+	if r.W <= 0 || r.H <= 0 {
+		return toolkit.Rect{}, false
+	}
+	return r, true
+}
+
+// MarkRowDirty reports that row i must be repainted: call it for each row whose
+// Render output changed because of state the host owns (the selected row, the
+// hovered row). Only that row's rectangle is damaged; a row outside the
+// viewport reports nothing.
+func (v *VirtualList[T]) MarkRowDirty(i int) {
+	if r, ok := v.RowRect(i); ok {
+		v.MarkDirtyRect(r)
+	}
 }
 
 // Draw paints only the rows intersecting the viewport, positioning row i at its
