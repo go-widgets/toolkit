@@ -90,6 +90,22 @@ func TestTerminalSnapshotNormalisesScrollbackWidths(t *testing.T) {
 	}
 }
 
+// Each glyph is drawn inside a clip of exactly its own cell, so the damage of
+// one cell is exact whatever the font's metrics are.
+func TestTerminalClipsEachGlyphToItsCell(t *testing.T) {
+	tm, _ := hostedTerm()
+	tm.Write([]byte("a b"))
+	p := &swipeRec{}
+	tm.Draw(p, DefaultLight())
+	want := []Rect{{X: 7, Y: 5, W: 8, H: 12}, {X: 7 + 16, Y: 5, W: 8, H: 12}}
+	if len(p.clips) != len(want) || p.clips[0] != want[0] || p.clips[1] != want[1] {
+		t.Fatalf("clips %v, want %v", p.clips, want)
+	}
+	if p.popped != len(want) {
+		t.Fatalf("%d clips popped, want %d", p.popped, len(want))
+	}
+}
+
 func TestTerminalScrollByDamagesAll(t *testing.T) {
 	tm, s := hostedTerm()
 	tm.Write([]byte("1\r\n2\r\n3\r\n4\r\n5"))

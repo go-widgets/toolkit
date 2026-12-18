@@ -478,13 +478,16 @@ calling `Scene.Invalidate`:
   scrollbar strip when it grows); a scroll, eviction or resize damages the whole
   view. `Terminal`: a write damages one band per changed row (first to last
   changed cell, cursor cells included), a scroll or resize the whole view, a
-  selection change the cells whose highlight flipped. A host that writes to
+  selection change the cells whose highlight flipped; each glyph is clipped to
+  its cell, as in `TerminalView`, so a wide or proportional glyph cannot leave
+  the cell that is damaged. A host that writes to
   `Screen()` directly or changes `Palette` calls `MarkDirty()` itself.
   `Spreadsheet`: `SetCell` damages the visible cells whose value changed
   (dependents included; the whole sheet past 8), a selection move the old and
   new cell and their headers, an editor keystroke the edited cell, a scroll,
-  focus change or resize the whole sheet. The inline editor's own damage is not
-  forwarded (see the composite forwarding work).
+  focus change or resize the whole sheet. The inline editor is sized to its
+  cell when it opens and its own damage (a keystroke, a caret blink) is
+  forwarded to the host by `SetDamageSink`, in the sheet's coordinates.
 
 Rules: every call comes from the UI thread (the one that renders); embed ONE
 `Damager` per widget, at the shallowest depth (a wrapper around another
