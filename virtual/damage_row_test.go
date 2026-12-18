@@ -138,6 +138,30 @@ func TestVirtualListRowRect(t *testing.T) {
 	}
 }
 
+// A row just past the end of a short list is not a row, even where the viewport
+// has room for it; the same holds for a list of varying heights.
+func TestVirtualListRowRectPastTheEnd(t *testing.T) {
+	for name, rowH := range map[string]func(int) int{
+		"uniform":  func(int) int { return 4 },
+		"variable": func(item int) int { return 3 + item%2 },
+	} {
+		l, m, _ := rowList(rowH)
+		for m.Len() > 3 {
+			m.RemoveAt(m.Len() - 1)
+		}
+		m.Set(1, 11) // a different height for the variable list
+		l.ScrollTo(0)
+		if _, ok := l.RowRect(2); !ok {
+			t.Errorf("%s: RowRect(2) of 3 rows = not ok", name)
+		}
+		for _, i := range []int{3, 4, -1} {
+			if r, ok := l.RowRect(i); ok {
+				t.Errorf("%s: RowRect(%d) of 3 rows = %v, true", name, i, r)
+			}
+		}
+	}
+}
+
 // A zero-height row, or a list with no width, has no rectangle.
 func TestVirtualListRowRectDegenerate(t *testing.T) {
 	l, _, _ := rowList(func(int) int { return 0 })

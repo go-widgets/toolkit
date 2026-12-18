@@ -450,11 +450,18 @@ func (v *VirtualList[T]) RowRect(i int) (r toolkit.Rect, ok bool) {
 	if i < 0 || i >= v.idx.n {
 		return toolkit.Rect{}, false
 	}
+	// The height is read straight from the index (heightAt would answer 0 for
+	// a stray row), so the range check above is the only thing that keeps
+	// a row past the end from being reported.
+	h := v.idx.rowH
+	if !v.idx.uniform {
+		h = v.idx.heights[i]
+	}
 	b := v.Bounds()
 	r = toolkit.Rect{
 		Y: v.idx.prefix(i) - v.clampOffset(v.ScrollOffset),
 		W: b.W,
-		H: v.idx.heightAt(i),
+		H: h,
 	}
 	if r.Y < 0 {
 		r.H += r.Y
