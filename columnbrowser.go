@@ -25,6 +25,7 @@ import "github.com/go-widgets/painter"
 // Everything is clipped to the widget bounds.
 type ColumnBrowser struct {
 	Base
+	Damager
 
 	// ColumnWidth is the pixel width of each directory column and the preview
 	// pane. Set before SetRoot / SetBounds; defaults via NewColumnBrowser.
@@ -149,7 +150,17 @@ func (cv *ColumnBrowser) makeColumn(key string) *browserColumn {
 	}
 	lb.OnActivate = func(row int) { cv.onPick(ci, row) }
 	col.list = lb
+	forwardDamage(cv, lb)
 	return col
+}
+
+// SetDamageSink attaches the host's sink and forwards each column's list damage
+// (a selection move, a hover) to it, in the browser's coordinates.
+func (cv *ColumnBrowser) SetDamageSink(s DamageSink) {
+	cv.Damager.SetDamageSink(s)
+	for _, col := range cv.cols {
+		forwardDamage(cv, col.list)
+	}
 }
 
 // onPick handles a row activation in column ci: a container truncates the strip

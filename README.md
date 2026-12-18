@@ -492,6 +492,15 @@ zero `Damager`: a nil `Parent` makes `Damage` a no-op and a nil `Child` reports
 the whole composite. A nil interface and a nil pointer are both handled (as in
 `SetDamageSink`); a nil map or func value of a type with methods is not.
 
+The toolkit's own composites follow this rule: `FileChooser` (list, path entry),
+`ColumnBrowser` (one list per column), `FileTree` (in-place name editor),
+`Agenda` and `AgendaSidebar` (inline editor), `Spreadsheet` and `Table` (cell editor) and
+`MarkdownEditor` (source pane; the preview pane is damaged when the text
+changes) embed a `Damager`, override `SetDamageSink` to attach an `OffsetSink`
+to each such child, and re-attach when they create or replace one. A composite
+that lists its sub-widgets in `Children()` (`Inspector`, `DatabaseEditor`,
+`ForgePane`) needs none of this: the scene hosts those sub-widgets as nodes.
+
 `SetDamageSink` normalises only a typed nil POINTER (`(*T)(nil)` wrapped in the
 interface) to "no sink". A nil map, slice, func or channel wrapped in a sink
 type is not detected: such a sink is the implementer's to keep valid.

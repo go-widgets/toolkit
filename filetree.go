@@ -185,6 +185,7 @@ type FileRequest struct {
 // [FileTree.Entries] in, [FileTree.Selected] both ways.
 type FileTree struct {
 	Base
+	Damager
 	focusState
 
 	// Label names the tree for assistive technology ("Project files").
@@ -532,6 +533,8 @@ func (f *FileTree) BeginCreate(dir string, folder bool) {
 	}
 	f.edit = &fileEdit{action: a, path: f.targetDir(dir), entry: NewEntry("")}
 	f.edit.entry.SetFocused(true)
+	forwardDamage(f, f.edit.entry)
+	f.MarkDirty()
 	f.placePending()
 	f.validate()
 }
@@ -567,7 +570,18 @@ func (f *FileTree) BeginRename(p string) {
 	f.closeOverlays()
 	f.edit = &fileEdit{action: FileRename, path: p, entry: NewEntry(n.Label), node: n}
 	f.edit.entry.SetFocused(true)
+	forwardDamage(f, f.edit.entry)
 	f.validate()
+	f.MarkDirty()
+}
+
+// SetDamageSink attaches the host's sink and forwards the in-place name editor's
+// damage to it, in the tree's coordinates.
+func (f *FileTree) SetDamageSink(s DamageSink) {
+	f.Damager.SetDamageSink(s)
+	if f.edit != nil {
+		forwardDamage(f, f.edit.entry)
+	}
 }
 
 // AskDelete asks for confirmation to delete p; Enter or the Delete button
@@ -601,6 +615,7 @@ func (f *FileTree) cancelEdit() {
 		f.tree.Remove(f.edit.node)
 	}
 	f.edit = nil
+	f.MarkDirty()
 }
 
 // Editing reports whether a name is being typed in place.
