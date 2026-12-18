@@ -447,7 +447,9 @@ func (v *VirtualList[T]) onChange(ev mvvm.ListEvent[T]) {
 // of view.
 func (v *VirtualList[T]) RowRect(i int) (r toolkit.Rect, ok bool) {
 	v.ensure()
-	// heightAt is 0 for a row outside the model, so the final test rejects it.
+	if i < 0 || i >= v.idx.n {
+		return toolkit.Rect{}, false
+	}
 	b := v.Bounds()
 	r = toolkit.Rect{
 		Y: v.idx.prefix(i) - v.clampOffset(v.ScrollOffset),
