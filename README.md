@@ -494,7 +494,7 @@ the whole composite. A nil interface and a nil pointer are both handled (as in
 
 The toolkit's own composites follow this rule: `FileChooser` (list, path entry),
 `ColumnBrowser` (one list per column), `FileTree` (in-place name editor),
-`Agenda` and `AgendaSidebar` (inline editor), `Spreadsheet` (cell editor) and
+`Agenda` and `AgendaSidebar` (inline editor), `Spreadsheet` and `Table` (cell editor) and
 `MarkdownEditor` (source pane; the preview pane is damaged when the text
 changes) embed a `Damager`, override `SetDamageSink` to attach an `OffsetSink`
 to each such child, and re-attach when they create or replace one. A composite

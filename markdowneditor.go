@@ -115,7 +115,19 @@ func (m *MarkdownEditor) syncPreview() {
 // forwardSource keeps Source reporting into the editor's sink. Source is a public
 // field, so it may have been replaced: the previous one is detached (only if the
 // sink it holds is ours) and the current one attached.
+//
+// Source has no setter: a replacement is picked up by the next SetDamageSink,
+// Draw or OnEvent (replacing the field needs an Invalidate to repaint anyway),
+// and damage the new Source reports before that is not forwarded.
+//
+// Called every hosted frame, so the steady state (same Source, already wired to
+// this editor) returns before building a new OffsetSink: zero allocations.
 func (m *MarkdownEditor) forwardSource() {
+	if m.Source != nil && m.Source == m.fwdSource && m.DamageSink() != nil {
+		if o, ok := m.Source.DamageSink().(OffsetSink); ok && o.Parent == damageHost(m) && o.Child == interface{ Bounds() Rect }(m.Source) {
+			return
+		}
+	}
 	if old := m.fwdSource; old != nil && old != m.Source {
 		if o, ok := old.DamageSink().(OffsetSink); ok && o.Parent == damageHost(m) {
 			old.SetDamageSink(nil)

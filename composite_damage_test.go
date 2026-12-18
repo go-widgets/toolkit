@@ -211,3 +211,76 @@ func TestChildrenExposedComposites(t *testing.T) {
 		t.Error("Inspector exposes no Entry through Children()")
 	}
 }
+
+// An editor opened while the composite is not yet hosted must start forwarding
+// the moment it is: removing the forwardDamage call from SetDamageSink leaves
+// the attach-first tests above green, these are what fail.
+func checkHostedLate(t *testing.T, name string, host damageHost, child dmgChild) {
+	t.Helper()
+	s := &recSink{}
+	host.SetDamageSink(s)
+	pb := host.Bounds()
+	child.SetBounds(Rect{X: pb.X + 7, Y: pb.Y + 5, W: 40, H: 12})
+	s.got = nil
+	child.MarkDirty()
+	want := Rect{X: 7, Y: 5, W: 40, H: 12}
+	if len(s.got) != 1 || s.got[0] != want {
+		t.Fatalf("%s: editor opened before hosting reported %v, want [%v]", name, s.got, want)
+	}
+}
+
+func TestEditorOpenedBeforeHostingForwards(t *testing.T) {
+	a := NewAgenda([]AgendaEvent{{Title: "x", Day: 0, StartMin: 540, EndMin: 600}})
+	a.SetBounds(Rect{X: 10, Y: 20, W: 500, H: 400})
+	a.EditEvent(0)
+	checkHostedLate(t, "Agenda", a, a.editEntry)
+
+	sb := NewAgendaSidebar([]AgendaCalendar{{Name: "Home"}})
+	sb.SetBounds(Rect{X: 10, Y: 20, W: 200, H: 400})
+	sb.EditName(0)
+	checkHostedLate(t, "AgendaSidebar", sb, sb.editEntry)
+
+	f := NewFileTree([]FileEntry{{Path: "a.txt"}})
+	f.SetBounds(Rect{X: 10, Y: 20, W: 300, H: 400})
+	f.BeginRename("a.txt")
+	checkHostedLate(t, "FileTree", f, f.edit.entry)
+
+	sp := NewSpreadsheet(3, 3)
+	sp.SetBounds(Rect{X: 10, Y: 20, W: 300, H: 200})
+	sp.openEditor("1")
+	checkHostedLate(t, "Spreadsheet", sp, sp.editor)
+
+	tb := NewTable([]TableColumn{{Title: "A", Editable: true}}, [][]string{{"v"}})
+	tb.SetBounds(Rect{X: 10, Y: 20, W: 300, H: 200})
+	tb.BeginEdit(0, 0)
+	checkHostedLate(t, "Table", tb, tb.editor.(textCellEditor).Entry)
+}
+
+func TestTableForwardsCellEditorDamage(t *testing.T) {
+	tb := NewTable([]TableColumn{{Title: "A", Editable: true}}, [][]string{{"v"}})
+	tb.SetBounds(Rect{X: 10, Y: 20, W: 300, H: 200})
+	s := &recSink{}
+	tb.SetDamageSink(s)
+	tb.BeginEdit(0, 0)
+	if tb.editor == nil || len(s.got) == 0 {
+		t.Fatal("opening the cell editor reported no damage")
+	}
+	checkForwarded(t, "Table.editor", tb, s, tb.editor.(textCellEditor).Entry)
+	s2 := &recSink{}
+	tb.SetDamageSink(s2)
+	tb.CancelEdit()
+	if len(s2.got) == 0 {
+		t.Fatal("closing the cell editor reported no damage")
+	}
+}
+
+// A hosted MarkdownEditor runs forwardSource every Draw and OnEvent: the steady
+// state must not allocate.
+func TestMarkdownEditorForwardSourceSteadyStateAllocs(t *testing.T) {
+	m := NewMarkdownEditor("# hi")
+	m.SetBounds(Rect{X: 10, Y: 20, W: 400, H: 200})
+	m.SetDamageSink(&recSink{})
+	if n := testing.AllocsPerRun(100, m.forwardSource); n != 0 {
+		t.Fatalf("hosted forwardSource allocates %v per call, want 0", n)
+	}
+}

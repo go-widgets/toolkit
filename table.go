@@ -45,6 +45,9 @@ import (
 type Table struct {
 	Base
 	focusState
+	// Damager carries the scene sink the inline cell editor reports through
+	// (see SetDamageSink).
+	Damager
 	// Columns are the header cells (title + optional pixel width).
 	// A zero Width means "auto" -- the column claims an equal share of
 	// whatever pixel budget is left after the fixed-Width columns.
@@ -2354,6 +2357,25 @@ func (t *Table) beginEdit(row, col int) {
 	ed.Focus(true)
 	ed.OnCellSubmit(func() { t.commitEdit() })
 	t.editRow, t.editCol, t.editor, t.editErr = row, col, ed, nil
+	t.forwardEditor()
+	t.MarkDirty()
+}
+
+// SetDamageSink attaches the host's sink and forwards the open inline cell
+// editor's damage (a caret blink, a keystroke) to it, in the table's
+// coordinates.
+func (t *Table) SetDamageSink(s DamageSink) {
+	t.Damager.SetDamageSink(s)
+	t.forwardEditor()
+}
+
+// forwardEditor wires the open editor to the table's sink when the editor is a
+// self-reporting widget (the stock text editor is; a custom CellEditor that is
+// not keeps repainting through the host's Invalidate).
+func (t *Table) forwardEditor() {
+	if r, ok := t.editor.(DamageReporter); ok {
+		forwardDamage(t, r)
+	}
 }
 
 // BeginEdit opens an inline editor over cell (row,col) programmatically -- the
@@ -2387,6 +2409,7 @@ func (t *Table) commitEdit() {
 		t.Rows[r][c] = v
 	}
 	t.editRow, t.editCol, t.editor, t.editErr = -1, -1, nil, nil
+	t.MarkDirty()
 	if t.OnCellEdit != nil {
 		t.OnCellEdit(r, c, v)
 	}
@@ -2401,7 +2424,11 @@ func (t *Table) CommitEdit() { t.commitEdit() }
 // cancelEdit discards the open editor without touching Rows or firing
 // OnCellEdit, clearing any validation error.
 func (t *Table) cancelEdit() {
+	open := t.editor != nil
 	t.editRow, t.editCol, t.editor, t.editErr = -1, -1, nil, nil
+	if open {
+		t.MarkDirty()
+	}
 }
 
 // CancelEdit is the public trigger for discarding the open edit (Escape's
