@@ -31,8 +31,7 @@ func (s *Spreadsheet) OnEvent(ev Event) {
 	if s.editor != nil {
 		switch ev.Kind {
 		case EventChar:
-			s.editor.OnEvent(ev)
-			s.markEditor()
+			s.editor.OnEvent(ev) // its own damage is forwarded: its cell
 			return
 		case EventKeyDown:
 			switch ev.Code {
@@ -46,7 +45,6 @@ func (s *Spreadsheet) OnEvent(ev Event) {
 				s.moveCursor(1, 0)
 			default:
 				s.editor.OnEvent(ev)
-				s.markEditor()
 			}
 			return
 		case EventClick:
@@ -154,6 +152,8 @@ func (s *Spreadsheet) openEditor(seed string) {
 	e.Font = s.Font
 	e.SetFocused(true)
 	s.editor = e
+	// Sized now, not at the next Draw, so the damage it forwards is its cell.
+	e.SetBounds(s.cellRect(s.cur.Col, s.cur.Row))
 	forwardDamage(s, e)
 	s.markEditor()
 }

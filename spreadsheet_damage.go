@@ -18,8 +18,9 @@ import "github.com/go-widgets/toolkit/internal/formula"
 //   - any scroll (the cells, the headers and the scrollbar thumb all move), a
 //     resize, a font change, focus: the whole widget.
 //
-// The inline [Entry] editor's own damage is not forwarded here; the editor is
-// repainted through the cell it covers.
+// The inline [Entry] editor's own damage (a caret blink, a keystroke) is
+// forwarded by SetDamageSink, in the sheet's coordinates; the editor is sized to
+// its cell when it opens, so that damage is the cell too.
 //
 // Rectangles are in the sheet's own coordinates, clipped to what is on screen:
 // a cell scrolled out of view reports nothing.

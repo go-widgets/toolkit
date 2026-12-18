@@ -123,7 +123,8 @@ func TestSpreadsheetEditorDamagesItsCell(t *testing.T) {
 	sp.BeginEdit()
 	expectRects(t, s, sheetCell(1, 0))
 	sp.OnEvent(Event{Kind: EventChar, Code: "7"})
-	expectRects(t, s, sheetCell(1, 0))
+	// The editor's own damage, forwarded (the text and the caret): its cell.
+	expectRects(t, s, sheetCell(1, 0), sheetCell(1, 0))
 	sp.CancelEdit()
 	expectRects(t, s, sheetCell(1, 0))
 	sp.CancelEdit() // nothing open

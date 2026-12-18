@@ -29,7 +29,6 @@ type Spreadsheet struct {
 	Base
 	Damager
 	focusState
-	Damager
 
 	vals []formula.Value // scratch for SetCell's before/after comparison
 
