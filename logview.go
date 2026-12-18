@@ -68,6 +68,7 @@ const (
 // host-settable state field; MaxEntries is set-once bounding config.
 type LogView struct {
 	Base
+	Damager
 
 	// MaxEntries bounds the retained scrollback. When > 0, Append drops the
 	// oldest entries so the history never exceeds MaxEntries; when 0 (the zero
@@ -146,9 +147,61 @@ func (lv *LogView) ensure() {
 // SetBounds positions the panel and forwards the same rectangle to the embedded
 // viewport, so the scrollable region always matches the widget's footprint.
 func (lv *LogView) SetBounds(r Rect) {
+	old := lv.Bounds()
 	lv.Base.SetBounds(r)
 	lv.ensure()
 	lv.sv.SetBounds(r)
+	if old.W != r.W || old.H != r.H { // a pure move is tracked by the scene
+		lv.MarkDirty()
+	}
+}
+
+// logScrollState is what a LogView paints that an Append can change: the
+// scroll offsets, the content extent and which scrollbars are live.
+type logScrollState struct {
+	rows, offX, offY, contentW, contentH int
+	vbar, hbar                           bool
+}
+
+func (lv *LogView) scrollState() logScrollState {
+	_, v := lv.sv.vscrollGeom()
+	_, h := lv.sv.hscrollGeom()
+	return logScrollState{
+		rows: len(lv.rows), offX: lv.sv.OffsetX().Get(), offY: lv.sv.OffsetY().Get(),
+		contentW: lv.sv.contentW, contentH: lv.sv.contentH, vbar: v, hbar: h,
+	}
+}
+
+// markAppended reports what an Append changed, given the state before it. The
+// view scrolls (offset moved), evicts (rows shift) or flips the horizontal bar
+// (the viewport height changes) in the common follow-the-tail case, and then
+// the whole widget is damaged. Otherwise the new rows land in empty viewport
+// space: only their visible part, plus the scrollbar strips whose thumb moved.
+func (lv *LogView) markAppended(a logScrollState, added int) {
+	b := lv.scrollState()
+	rowH := lv.rowHeight()
+	vp := lv.sv.localViewport()
+	if a.offX != b.offX || a.offY != b.offY || a.hbar != b.hbar ||
+		b.rows != a.rows+added || rowH <= 0 || vp.W <= 0 || vp.H <= 0 {
+		lv.MarkDirty()
+		return
+	}
+	// The offset did not move, so no old row is above the viewport: y0 >= 0.
+	y0 := a.rows*rowH - b.offY
+	y1 := b.rows*rowH - b.offY
+	if y1 > vp.H {
+		y1 = vp.H
+	}
+	if y1 > y0 {
+		lv.MarkDirtyRect(Rect{X: 0, Y: y0, W: vp.W, H: y1 - y0})
+	}
+	track := scrollbarTrack()
+	if (a.vbar || b.vbar) && a.contentH != b.contentH {
+		lv.MarkDirtyRect(Rect{X: lv.Bounds().W - track, Y: 0, W: track, H: vp.H})
+	}
+	if b.hbar && a.contentW != b.contentW {
+		lv.MarkDirtyRect(Rect{X: 0, Y: lv.Bounds().H - track, W: vp.W, H: track})
+	}
 }
 
 // Len reports how many entries the history currently holds (after any
@@ -163,25 +216,38 @@ func (lv *LogView) Len() int { return len(lv.entries) }
 func (lv *LogView) Append(timestamp string, level LogLevel, message string) {
 	lv.ensure()
 	atBottom := lv.atBottom()
+	var before logScrollState
+	hosted := lv.DamageSink() != nil
+	if hosted {
+		before = lv.scrollState()
+	}
+	lines := strings.Split(message, "\n")
 	lv.entries = append(lv.entries, logEntry{
 		timestamp: timestamp,
 		level:     level,
-		lines:     strings.Split(message, "\n"),
+		lines:     lines,
 	})
 	lv.evict()
 	lv.syncContent()
 	if atBottom {
 		lv.scrollToBottom()
 	}
+	if hosted {
+		lv.markAppended(before, len(lines))
+	}
 }
 
 // Clear empties the history and returns the viewport to the top-left.
 func (lv *LogView) Clear() {
 	lv.ensure()
+	had := len(lv.entries) > 0 || lv.sv.OffsetX().Get() != 0 || lv.sv.OffsetY().Get() != 0
 	lv.entries = nil
 	lv.syncContent()
 	lv.sv.OffsetX().Set(0)
 	lv.sv.OffsetY().Set(0)
+	if had {
+		lv.MarkDirty()
+	}
 }
 
 // evict drops the oldest entries once the history exceeds a positive MaxEntries.
@@ -283,7 +349,18 @@ func (lv *LogView) OnEvent(ev Event) {
 		return
 	}
 	lv.ensure()
+	before := lv.viewState()
 	lv.sv.OnEvent(ev)
+	if lv.viewState() != before {
+		lv.MarkDirty()
+	}
+}
+
+// viewState is what the embedded viewport paints that an input event can move:
+// both offsets and the rubber-band overscroll.
+func (lv *LogView) viewState() [4]int {
+	ox, oy := lv.sv.Overscroll()
+	return [4]int{lv.sv.OffsetX().Get(), lv.sv.OffsetY().Get(), ox, oy}
 }
 
 // levelInk maps a severity to its message ink. Warn/Error carry the toolkit's
