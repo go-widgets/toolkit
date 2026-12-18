@@ -86,6 +86,9 @@ type TreeTable struct {
 	// There is no settable Selected / ScrollRow field.
 	selected  *mvvm.Observable[*TreeTableNode]
 	scrollRow *mvvm.Observable[int]
+	// drawing is true while Draw clamps ScrollRow: that frame already paints the
+	// clamped window, so the change must not ask for another one.
+	drawing bool
 	// selPrev is the node selected before the latest change, so the subscriber
 	// can damage the row the cursor left.
 	selPrev *TreeTableNode
@@ -139,7 +142,11 @@ func (t *TreeTable) initSelected() {
 
 func (t *TreeTable) initScroll() {
 	t.scrollRow = mvvm.NewObservable(0)
-	t.scrollRow.Subscribe(func(int) { t.MarkDirty() })
+	t.scrollRow.Subscribe(func(int) {
+		if !t.drawing {
+			t.MarkDirty()
+		}
+	})
 }
 
 // rowRect is the widget-local rectangle Draw fills for flattened row idx, and
@@ -506,7 +513,9 @@ func (t *TreeTable) Draw(p painter.Painter, theme *Theme) {
 	total := len(t.rows)
 	wr := t.bodyVisibleRows()
 	windowed := wr > 0 && total > wr
+	t.drawing = true
 	t.ScrollRow().Set(t.clampScrollRow(t.ScrollRow().Get(), total, wr))
+	t.drawing = false
 
 	bodyW := r.W
 	if windowed {

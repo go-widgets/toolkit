@@ -106,6 +106,9 @@ type TreeView struct {
 	// arithmetic on it. When the whole tree fits in Bounds().H it is 0,
 	// painting byte-identically to a TreeView with no virtualization.
 	scrollRow *mvvm.Observable[int]
+	// drawing is true while Draw clamps ScrollRow: that frame already paints the
+	// clamped window, so the change must not ask for another one.
+	drawing bool
 
 	// selectionSet is the multi-select set. Only consulted when
 	// MultiSelect is true. The Selected anchor node is used as the
@@ -169,7 +172,11 @@ func (t *TreeView) initSelected() {
 
 func (t *TreeView) initScroll() {
 	t.scrollRow = mvvm.NewObservable(0)
-	t.scrollRow.Subscribe(func(int) { t.MarkDirty() })
+	t.scrollRow.Subscribe(func(int) {
+		if !t.drawing {
+			t.MarkDirty()
+		}
+	})
 }
 
 // rowRect is the widget-local rectangle Draw fills for flattened row idx, and
@@ -772,7 +779,9 @@ func (t *TreeView) Draw(p painter.Painter, theme *Theme) {
 	wr := t.windowRows()
 	windowed := wr > 0 && total > wr
 	scroll := t.clampScrollRow(t.ScrollRow().Get(), total, wr)
+	t.drawing = true
 	t.ScrollRow().Set(scroll)
+	t.drawing = false
 
 	rowW := r.W
 	if windowed {

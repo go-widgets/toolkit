@@ -131,7 +131,15 @@ func TestTableEditReportsItsRow(t *testing.T) {
 	}
 	s.got = nil
 	tb.OnEvent(Event{Kind: EventChar, Code: "x"})
-	if want := []Rect{tableRowAt(tb, 2)}; !rectsMatch(s.got, want) {
+	// The editor forwards its own (here unlaid, empty) rects; the table adds
+	// the row, and nothing else.
+	var typed []Rect
+	for _, r := range s.got {
+		if r != (Rect{}) {
+			typed = append(typed, r)
+		}
+	}
+	if want := []Rect{tableRowAt(tb, 2)}; !rectsMatch(typed, want) {
 		t.Fatalf("typing reported %v, want %v", s.got, want)
 	}
 	s.got = nil

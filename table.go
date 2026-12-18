@@ -318,6 +318,9 @@ type Table struct {
 	// selPrev is the row Selected held before its latest change, so the
 	// subscriber can damage the row the cursor left.
 	selPrev int
+	// lineMemo is the line list shared by the geometry questions of one damage
+	// report; nil outside it.
+	lineMemo []tableLine
 }
 
 // Selected is the 0-indexed highlighted row as a shared [mvvm.Observable]: a
@@ -344,8 +347,15 @@ func (t *Table) initSelected(v int) {
 	t.selected.Subscribe(func(n int) {
 		old := t.selPrev
 		t.selPrev = n
+		if t.DamageSink() == nil {
+			return
+		}
+		// Both rows are located against one line list, built once: a grouped
+		// table would otherwise rebuild it for every geometry question.
+		t.lineMemo = t.lines()
 		t.markDataRow(old)
 		t.markDataRow(n)
+		t.lineMemo = nil
 	})
 }
 
@@ -1795,6 +1805,9 @@ func (t *Table) lines() []tableLine {
 	if !t.useLineModel() {
 		return nil
 	}
+	if t.lineMemo != nil { // set only while a damage report locates its rows
+		return t.lineMemo
+	}
 	// emitRow appends row k's data line and, if it is expanded, its detail line.
 	emitRow := func(out []tableLine, k int) []tableLine {
 		out = append(out, tableLine{dataRow: k})
@@ -1803,7 +1816,7 @@ func (t *Table) lines() []tableLine {
 		}
 		return out
 	}
-	var out []tableLine
+	out := make([]tableLine, 0, len(t.Rows)+len(t.Rows)/2+2)
 	if t.grouped() {
 		i := 0
 		for i < len(t.Rows) {
