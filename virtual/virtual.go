@@ -215,6 +215,14 @@ type VirtualList[T any] struct {
 	// RowHeight returns row i's pixel height. A constant function yields the
 	// uniform O(1) fast path; a varying one drives the Fenwick index. nil means
 	// a uniform DefaultRowHeight.
+	//
+	// RowHeight is read when the height index is built (a first draw, a model
+	// insert, remove, move or reset, or a new Model) and, on a replace of item
+	// i, for row i alone: a changed height there rebuilds the index, an
+	// unchanged one damages only row i. A RowHeight that also depends on state
+	// outside the item (a width, a font, a collapsed flag of another row) is NOT
+	// re-read when an item is replaced: after such state changes, assign a
+	// different Model (which rebuilds the index) and call MarkDirty.
 	RowHeight func(i int) int
 	// Render draws one row into rectangle r (its exact on-screen span). It is
 	// invoked only for rows currently in the viewport.

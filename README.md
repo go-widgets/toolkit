@@ -453,7 +453,14 @@ calling `Scene.Invalidate`:
   only the two caret cells (the whole view when a `RowBackground` is set; the
   `CodeEditor` below adds its two current-line bands).
 - **`virtual.VirtualList`** now reports its own damage: wheel and programmatic
-  scrolling, and every change to its model.
+  scrolling, and every change to its model. Replacing one item (`Set`) whose
+  row height is unchanged damages only that row; a changed height rebuilds the
+  height index and damages the whole list. It has no built-in selection or
+  hover; a host that keeps either calls `MarkRowDirty(i)` for the row it left
+  and the row it reached (`RowRect(i)` gives the local rectangle, clipped to the
+  viewport). `RowHeight` is re-read on a `Set` for the replaced row only: if it
+  depends on state outside the item, assign a different `Model` (this rebuilds
+  the index) and call `MarkDirty()` after that state changes.
 - **`virtual.VirtualGrid`** reports its own damage too: scrolling through
   `ScrollTo`/`ScrollBy`/`ScrollByRows` or the wheel, and every model change
   (replacing one item damages only its cell). Writing the exported
