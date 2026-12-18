@@ -196,6 +196,22 @@ func TestVirtualListInvalidateHeightsAfterTheViewportGrew(t *testing.T) {
 	}
 }
 
+// Rows that shrink below the in-row offset must not push the view past the
+// top row: row 7 stays on top, at the bottom of its new height.
+func TestVirtualListInvalidateHeightsRowShrinks(t *testing.T) {
+	rowH := 10
+	m := mvvm.NewObservableList(make([]int, 30)...)
+	l := NewVirtualList(m, func(int) int { return rowH },
+		func(painter.Painter, *toolkit.Theme, toolkit.Rect, int, int) {})
+	l.SetBounds(toolkit.Rect{W: 50, H: 50})
+	l.ScrollOffset = 7*10 + 8 // row 7, 8 px into it
+	rowH = 3
+	l.InvalidateHeights()
+	if want := 7*3 + 2; l.ScrollOffset != want {
+		t.Errorf("ScrollOffset = %d, want %d (row 7 still on top)", l.ScrollOffset, want)
+	}
+}
+
 // A row just past the end of a short list is not a row, even where the viewport
 // has room for it; the same holds for a list of varying heights.
 func TestVirtualListRowRectPastTheEnd(t *testing.T) {

@@ -462,6 +462,9 @@ func (v *VirtualList[T]) InvalidateHeights() {
 	top := v.idx.locate(off)
 	rem := off - v.idx.prefix(top)
 	v.idx = buildIndex(v.modelLen(), v.rowHeightFn())
+	if h := v.idx.prefix(top+1) - v.idx.prefix(top); rem >= h {
+		rem = max(h-1, 0) // the row shrank: stay inside it
+	}
 	v.ScrollOffset = v.clampOffset(v.idx.prefix(top) + rem)
 	v.MarkDirty()
 }
