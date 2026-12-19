@@ -24,6 +24,7 @@ require (
 	github.com/go-widgets/painter v0.19.0 // indirect
 	github.com/go-widgets/textinput v0.1.0 // indirect
 	github.com/go-widgets/vcs v0.1.0 // indirect
+	github.com/go-widgets/vt v0.5.0 // indirect
 	golang.org/x/sys v0.50.0 // indirect
 )
 

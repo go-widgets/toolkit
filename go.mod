@@ -17,6 +17,7 @@ require (
 	github.com/go-widgets/painter v0.19.0
 	github.com/go-widgets/textinput v0.1.0
 	github.com/go-widgets/vcs v0.1.0
+	github.com/go-widgets/vt v0.5.0
 )
 
 require (
@@ -24,7 +25,6 @@ require (
 	github.com/coder/websocket v1.8.15 // indirect
 	github.com/dsnet/compress v0.0.2-0.20230904184137-39efe44ab707 // indirect
 	github.com/go-simd/floats v0.44.0 // indirect
-	github.com/go-widgets/vt v0.5.0 // indirect
 	golang.org/x/net v0.62.0 // indirect
 	golang.org/x/sys v0.50.0 // indirect
 	golang.org/x/text v0.43.0 // indirect
