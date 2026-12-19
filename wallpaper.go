@@ -129,7 +129,8 @@ func (w *Wallpaper) paintFallback(p painter.Painter, r Rect, theme *Theme) {
 }
 
 // paintCover scales the image to cover the whole rect (aspect-preserved),
-// centred, cropping the overflow — nearest-neighbour.
+// centred, cropping the overflow. A reduced axis is averaged, an enlarged or 1:1
+// axis takes the nearest source pixel (see [blitImage]).
 func (w *Wallpaper) paintCover(p painter.Painter, r Rect) {
 	scaledW, scaledH := r.W, w.IH*r.W/w.IW
 	if scaledH < r.H {

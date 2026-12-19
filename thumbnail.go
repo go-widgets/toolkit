@@ -56,7 +56,8 @@ type Thumbnail struct {
 	// Label — a filename shown as the caption, say, while the picture itself is
 	// worth describing. Empty falls back to Label.
 	Alt string
-	// Area selects the box-averaging downscale over nearest-neighbour.
+	// Area selects the box-averaging downscale (cached, from go-images) over the
+	// default of one source sample per destination pixel.
 	Area bool
 	// OnClick fires on EventClick (nil-safe) so a container can select the tile.
 	OnClick func()
@@ -72,6 +73,9 @@ type Thumbnail struct {
 	areaW, areaH       int
 	areaSrcW, areaSrcH int
 	areaSrcLen         int
+
+	// nearBuf is drawNearest's reusable destination-sized sample buffer.
+	nearBuf []byte
 }
 
 // Selected is the tile's reactive selection state as a shared [mvvm.Observable]:
@@ -110,8 +114,9 @@ func (t *Thumbnail) Invalidate() {
 // the label strip.
 const ThumbnailLabelPad = 2
 
-// NewThumbnail wraps a source image (length must equal w*h*4) in a nearest-
-// neighbour thumbnail with no caption.
+// NewThumbnail wraps a source image (length must equal w*h*4) in a thumbnail
+// with no caption and the default nearest-sample downscale (Area false; set it
+// for the averaged one).
 func NewThumbnail(pixels []byte, w, h int) *Thumbnail {
 	return &Thumbnail{Pixels: pixels, IW: w, IH: h}
 }
@@ -166,9 +171,25 @@ func (t *Thumbnail) Draw(p painter.Painter, theme *Theme) {
 	}
 }
 
-// drawNearest samples one source pixel per destination pixel.
+// drawNearest samples one source pixel per destination pixel. blitImage alone
+// would not do: the painter now averages an axis it reduces, so a reduced
+// thumbnail is first sampled into a destination-sized buffer here, and that
+// buffer (1:1, a row copy for the painter) is what is blitted. The buffer is
+// refilled every frame and only reused as storage, so a caller who rewrites
+// Pixels in place still sees it on the next Draw. An enlarged thumbnail goes
+// straight through: the painter keeps one sample per pixel on an enlarged axis.
 func (t *Thumbnail) drawNearest(p painter.Painter, dst Rect) {
-	blitImage(p, dst, dst, t.Pixels, t.IW, t.IH)
+	if dst.W >= t.IW && dst.H >= t.IH {
+		blitImage(p, dst, dst, t.Pixels, t.IW, t.IH)
+		return
+	}
+	n := dst.W * dst.H * 4
+	if cap(t.nearBuf) < n {
+		t.nearBuf = make([]byte, n)
+	}
+	t.nearBuf = t.nearBuf[:n]
+	sampleNearest(t.nearBuf, dst.W, dst.H, t.Pixels, t.IW, t.IH)
+	blitImage(p, dst, dst, t.nearBuf, dst.W, dst.H)
 }
 
 // drawArea blits the cached area downscale, computing it first if the source or

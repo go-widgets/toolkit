@@ -11,8 +11,9 @@ type ScaleMode int
 
 const (
 	// ScaleStretch fills the whole bounds, ignoring the source aspect ratio
-	// (nearest-neighbour). It is the zero value, so existing callers are
-	// unchanged.
+	// (an axis shown smaller than the source is averaged, an axis enlarged or at
+	// 1:1 takes one source pixel per destination pixel). It is the zero value, so
+	// existing callers are unchanged.
 	ScaleStretch ScaleMode = iota
 	// ScaleFit ("contain") preserves the source aspect ratio, scaling the image
 	// to the largest size that fits entirely within the bounds and centring it;
@@ -20,8 +21,9 @@ const (
 	ScaleFit
 )
 
-// Image paints a caller-supplied RGBA byte buffer into its bounds. Scaling is
-// nearest-neighbour; Scale selects stretch-to-fill (default) or aspect-preserving
+// Image paints a caller-supplied RGBA byte buffer into its bounds. An axis shown
+// smaller than the source is area-averaged (premultiplied, fractional edges), an
+// enlarged or 1:1 axis takes the nearest source pixel; Scale selects stretch-to-fill (default) or aspect-preserving
 // fit-and-centre.
 type Image struct {
 	Base
@@ -49,7 +51,8 @@ func NewImageFit(pixels []byte, w, h int) *Image {
 }
 
 // Draw paints the image into bounds (or, for ScaleFit, into the aspect-preserving
-// centred sub-rect of bounds). Scaling is nearest-neighbour.
+// centred sub-rect of bounds). A reduced axis is averaged, an enlarged or 1:1
+// axis is nearest (see [Image]).
 func (i *Image) Draw(p painter.Painter, theme *Theme) {
 	_ = theme // images don't read the theme
 	if i.W <= 0 || i.H <= 0 || len(i.Pixels) < i.W*i.H*4 {
