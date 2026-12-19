@@ -396,3 +396,32 @@ func TestTerminalEvictionWithASelectionDamagesAll(t *testing.T) {
 	tm.Write([]byte("\r\n7"))
 	expectRects(t, s, Rect{})
 }
+
+// The eviction rule stands on its own: with nothing damaged in the model, a
+// selection that was held while lines were evicted still reports everything,
+// and without a selection the same eviction reports nothing.
+func TestTerminalEvictionRuleIsIndependentOfTheModelsDamage(t *testing.T) {
+	tm, s := hostedTerm()
+	tm.Screen().SetSelection(tpos(0, 1), tpos(0, 3))
+	tm.Screen().ClearDamage()
+	s.got = nil
+	held := tm.selState()
+	ev := tm.Screen().Evicted()
+	tm.markWritten(tm.cursorState(), held, ev-1)
+	expectRects(t, s, Rect{})
+	tm.markWritten(tm.cursorState(), held, ev)
+	expectRects(t, s)
+	tm.Screen().ClearSelection()
+	tm.Screen().ClearDamage()
+	s.got = nil
+	tm.markWritten(tm.cursorState(), termSel{}, ev-1)
+	expectRects(t, s)
+}
+
+// A write that changes every row end to end is one whole-widget report, not
+// a band per row.
+func TestTerminalWriteOfEveryCellDamagesAllAsOne(t *testing.T) {
+	tm, s := hostedTerm()
+	tm.Write([]byte("xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx")) // 4 rows of 8, no scroll
+	expectRects(t, s, Rect{})
+}
