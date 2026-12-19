@@ -66,12 +66,12 @@ type Terminal struct {
 	offset  *mvvm.Observable[int]
 	bounded bool
 
-	// selecting is a mouse drag in progress from anchor; anchorEv is the
-	// model's eviction count when it began (a renumbering ends the drag). The
+	// selecting is a mouse drag in progress from anchor; anchorTok is the
+	// numbering the anchor was taken in (a change of it ends the drag). The
 	// selection itself belongs to the model.
 	selecting bool
 	anchor    vt.Pos
-	anchorEv  uint64
+	anchorTok termNumbering
 	cellW     int
 	cellH     int
 
@@ -217,18 +217,23 @@ func (t *Terminal) Paste() {
 // format character (category Cf: zero-width and bidirectional controls that
 // hide or reorder what a command says) or invalid UTF-8 in pasted text never
 // reaches the program. The bracketed-paste terminator ESC[201~ is removed
-// whole, so no tail of it is left either.
+// before the escape characters are, so it cannot close the paste; what is left
+// of a terminator that another one was nested in ("ESC[2ESC[201~01~") is the
+// plain text "[201~", without its ESC. A real U+FFFD is kept, being valid text.
 func SanitizePaste(s string) string {
 	s = strings.ReplaceAll(s, "\x1b[201~", "")
 	s = strings.ReplaceAll(s, "\r\n", "\r")
 	var b strings.Builder
-	for _, r := range s {
+	for i := 0; i < len(s); {
+		r, n := utf8.DecodeRuneInString(s[i:])
+		i += n
 		switch {
 		case r == '\n' || r == '\r':
 			b.WriteByte('\r')
 		case r == '\t':
 			b.WriteByte('\t')
-		case r < 0x20 || r >= 0x7f && r <= 0x9f || r == utf8.RuneError || unicode.Is(unicode.Cf, r):
+		case r == utf8.RuneError && n == 1: // invalid UTF-8
+		case r < 0x20 || r >= 0x7f && r <= 0x9f || unicode.Is(unicode.Cf, r):
 		default:
 			b.WriteRune(r)
 		}
@@ -366,7 +371,6 @@ func (t *Terminal) fit() {
 	}
 	s.Resize(cols, rows)
 	t.syncOffset()
-	t.selecting = false
 	cols, rows = s.Cols(), s.Rows()
 	if t.OnResize != nil {
 		t.OnResize(cols, rows)
@@ -624,12 +628,12 @@ func (t *Terminal) onEvent(ev Event) {
 		t.ScrollBy(-ev.Delta)
 	case EventClick:
 		s := t.Screen()
-		t.anchor, t.anchorEv = t.posAt(ev.X, ev.Y), s.Evicted()
+		t.anchor, t.anchorTok = t.posAt(ev.X, ev.Y), numberingOf(s)
 		t.selecting = true
 		s.ClearSelection()
 	case EventMouseDrag:
 		s := t.Screen()
-		if t.selecting && s.Evicted() != t.anchorEv {
+		if t.selecting && numberingOf(s) != t.anchorTok {
 			t.selecting = false // the lines were renumbered under the anchor
 		}
 		if t.selecting {
@@ -641,6 +645,35 @@ func (t *Terminal) onEvent(ev Event) {
 		}
 	case EventMouseUp:
 		t.selecting = false
+	}
+}
+
+// termNumbering is what a Pos.Line and Pos.Col mean in the model: a drag
+// anchor taken in one numbering names another cell (or none) in any other.
+// vt v0.5.0 exposes no screen epoch, so it is rebuilt from what it does:
+//   - ev: the lines evicted from the top (a history clear, a reset with history,
+//     the scrollback limit) renumber every line;
+//   - alt: the alternate screen has no history, so Lines() == Rows() there (and
+//     on a main screen without history, where both numberings agree);
+//   - cols, rows: the grid size.
+//
+// Not detected, for lack of an epoch: a switch to the other screen and back
+// (or a reset of an empty history) inside ONE Write. The numbering is the same
+// before and after, so the anchor still names a cell of the grid and the
+// selection stays in range and ordered, but the content under it was replaced.
+// A counter of screen switches and resets in vt would close it.
+type termNumbering struct {
+	ev         uint64
+	alt        bool
+	cols, rows int
+}
+
+func numberingOf(s *vt.Term) termNumbering {
+	return termNumbering{
+		ev:   s.Evicted(),
+		alt:  s.Lines() == s.Rows(),
+		cols: s.Cols(),
+		rows: s.Rows(),
 	}
 }
 
