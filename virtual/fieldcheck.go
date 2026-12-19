@@ -33,7 +33,9 @@ type listFields[T any] struct {
 // check, but its own drawn fields (Selected, Dimmed, CardRender,
 // FetchingTop/Bottom, TopLabel/BottomLabel) are NOT compared: after assigning
 // one, call MarkDirty. Selection changes made by CardList's own click and key
-// handlers are reported (and drop cached row tiles) without any call.
+// handlers are reported without any call. With CacheKey set, the key must also
+// cover Selected, Dimmed and what CardRender paints, as the CacheKey doc
+// requires; MarkDirty alone then shows the change.
 func (v *VirtualList[T]) CheckFields() {
 	cur := listFields[T]{
 		model: v.Model, scrollOffset: v.ScrollOffset, cacheBG: v.CacheBackground,

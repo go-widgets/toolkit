@@ -270,15 +270,13 @@ func (c *CardList[T]) OnEvent(ev toolkit.Event) {
 }
 
 // setSelected moves the selection cursor and reports the damage of the move.
-// The ring is drawn inside the row Render, so cached row tiles (CacheKey set)
-// still hold the old ring and are dropped. A move to the row that is already
-// selected changes nothing and reports nothing.
+// A move to the row that is already selected changes nothing and reports
+// nothing. With CacheKey set, the key must cover Selected (see CacheKey).
 func (c *CardList[T]) setSelected(row int) {
 	if row == c.Selected {
 		return
 	}
 	c.Selected = row
-	clear(c.VirtualList.rowCache)
 	c.MarkDirty()
 }
 

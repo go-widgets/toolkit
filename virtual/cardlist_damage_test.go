@@ -1,6 +1,7 @@
 package virtual
 
 import (
+	"strconv"
 	"testing"
 
 	"github.com/go-widgets/mvvm"
@@ -69,20 +70,36 @@ func TestCardListKeyReportsOnlyARealMove(t *testing.T) {
 	}
 }
 
-// The ring is drawn inside the row Render, so a selection move drops cached row
-// tiles: the next frame must not blit a tile carrying the old ring.
-func TestCardListSelectionDropsCachedTiles(t *testing.T) {
+// With a CacheKey that covers the selection (as its contract requires), a
+// selection move re-renders only the rows whose key changed: the old and the new
+// selected row, not the whole viewport.
+func TestCardListSelectionReRendersOnlyChangedRows(t *testing.T) {
 	c, _, _ := cardDamageList()
-	c.CacheKey = func(i, _ int) string { return "row" }
-	c.rowCache = map[string]cachedRow{"x": {}}
-	c.OnEvent(toolkit.Event{Kind: toolkit.EventClick, Y: 25})
-	if len(c.rowCache) != 0 {
-		t.Fatalf("rowCache has %d tiles after a selection move, want 0", len(c.rowCache))
+	var rendered []int
+	c.CardRender = func(_ painter.Painter, _ *toolkit.Theme, _ toolkit.Rect, i int, _ int, _ CardState) {
+		rendered = append(rendered, i)
 	}
-	c.rowCache = map[string]cachedRow{"x": {}}
-	c.OnEvent(toolkit.Event{Kind: toolkit.EventClick, Y: 25}) // same row
-	if len(c.rowCache) != 1 {
-		t.Fatalf("rowCache has %d tiles after a no-op click, want 1", len(c.rowCache))
+	c.CacheKey = func(i, _ int) string { return strconv.Itoa(i) + "|" + strconv.FormatBool(i == c.Selected) }
+	p := filledSurface(100, 100, cacheBG)
+	th := toolkit.DefaultDark()
+	frame := func() []int {
+		rendered = nil
+		c.Draw(p, th)
+		return rendered
+	}
+	if got := frame(); len(got) != 5 {
+		t.Fatalf("first frame rendered %v, want 5 rows", got)
+	}
+	c.OnEvent(toolkit.Event{Kind: toolkit.EventClick, Y: 25}) // row 1
+	if got := frame(); len(got) != 1 || got[0] != 1 {
+		t.Fatalf("selecting row 1 rendered %v, want [1]", got)
+	}
+	c.OnEvent(toolkit.Event{Kind: toolkit.EventClick, Y: 65}) // row 3
+	if got := frame(); len(got) != 2 {
+		t.Fatalf("moving the selection 1 -> 3 rendered %v, want rows 1 and 3 only", got)
+	}
+	if got := frame(); len(got) != 0 {
+		t.Fatalf("an idle frame rendered %v, want none", got)
 	}
 }
 

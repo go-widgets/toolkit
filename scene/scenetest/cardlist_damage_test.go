@@ -23,7 +23,8 @@ func cardsIn(cached bool) (*virtual.CardList[int], toolkit.Widget) {
 		p.FillRect(toolkit.Rect{X: r.X + 4, Y: r.Y + 4, W: r.W - 8, H: r.H - 8}, []toolkit.RGBA{blue, green, red}[i%3])
 	})
 	if cached {
-		c.CacheKey = func(i int, _ int) string { return "card" + strconv.Itoa(i) }
+		// The key covers the selection, as the CacheKey contract requires.
+		c.CacheKey = func(i int, _ int) string { return "card" + strconv.Itoa(i) + strconv.FormatBool(i == c.Selected) }
 	}
 	c.SetBounds(Rect{X: 10, Y: 10, W: 80, H: 160})
 	return c, newBox(Rect{X: 0, Y: 0, W: 100, H: 180}, grey, c)

@@ -461,7 +461,9 @@ calling `Scene.Invalidate`:
   the check for the `VirtualList` fields only: its own `Selected`, `Dimmed`,
   `CardRender`, `FetchingTop/Bottom` and `TopLabel/BottomLabel` are not compared
   (assign them, then call `MarkDirty()`). A selection change made by its own click
-  and key handlers reports itself, and drops the cached row tiles, with no call. Assigning
+  and key handlers reports itself with no call. With `CacheKey` set, the key must
+  also cover `Selected`, `Dimmed` and what `CardRender` paints (the `CacheKey`
+  contract); `MarkDirty()` alone then shows the change. Assigning
   `VirtualList.CacheBackground` also drops the cached row tiles, so the new
   colour is painted.
 - **`ListBox`** now reports its own damage: selection, scroll, focus and the
