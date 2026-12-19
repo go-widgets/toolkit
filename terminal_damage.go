@@ -149,15 +149,19 @@ func (t *Terminal) selState() termSel {
 // cols is the selection's column span on one line of a grid cols wide (the
 // model gives it first to last).
 func (s termSel) cols(line, cols int) (lo, hi int, ok bool) {
-	if !s.has || line < s.a.Line || line > s.b.Line {
+	if !s.has {
+		return 0, 0, false
+	}
+	a, b := s.a, s.b
+	if line < a.Line || line > b.Line {
 		return 0, 0, false
 	}
 	lo, hi = 0, cols-1
-	if line == s.a.Line {
-		lo = max(s.a.Col, 0)
+	if line == a.Line {
+		lo = max(a.Col, 0)
 	}
-	if line == s.b.Line {
-		hi = min(s.b.Col, cols-1)
+	if line == b.Line {
+		hi = min(b.Col, cols-1)
 	}
 	return lo, hi, lo <= hi
 }
