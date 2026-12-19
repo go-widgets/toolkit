@@ -9,7 +9,7 @@ import (
 	"testing"
 
 	"github.com/go-widgets/painter"
-	"github.com/go-widgets/toolkit/vt"
+	"github.com/go-widgets/vt"
 )
 
 // zeroFont has no metrics: a terminal cannot lay out cells with it.
@@ -36,7 +36,7 @@ func TestTerminalFitsBoundsAndResizes(t *testing.T) {
 	term.SetPadding(0)
 	term.OnResize = func(c, r int) { sizes = append(sizes, [2]int{c, r}) }
 	term.SetBounds(Rect{W: 10*GlyphAdvance() + 3, H: 4 * GlyphHeight()})
-	if c, r := term.Screen().Size(); c != 10 || r != 4 {
+	if c, r := termSize(term); c != 10 || r != 4 {
 		t.Fatalf("Size = %d,%d", c, r)
 	}
 	term.SetBounds(Rect{X: 5, W: 10 * GlyphAdvance(), H: 4 * GlyphHeight()}) // same grid
@@ -50,7 +50,7 @@ func TestTerminalFitsBoundsAndResizes(t *testing.T) {
 	z := NewTerminal(5, 5, 0)
 	z.Font = zeroFont{}
 	z.SetBounds(Rect{W: 100, H: 100})
-	if c, _ := z.Screen().Size(); c != 5 {
+	if c, _ := termSize(z); c != 5 {
 		t.Error("a font without metrics resized the grid")
 	}
 	buf := makeSurface(100, 100)
@@ -59,7 +59,7 @@ func TestTerminalFitsBoundsAndResizes(t *testing.T) {
 
 func TestTerminalZeroValue(t *testing.T) {
 	var term Terminal
-	if c, r := term.Screen().Size(); c != 80 || r != 24 {
+	if c, r := termSize(&term); c != 80 || r != 24 {
 		t.Errorf("zero-value Size = %d,%d", c, r)
 	}
 	if term.A11y().Role != RoleTextbox {
@@ -205,6 +205,45 @@ func TestTerminalSelectionAndClipboard(t *testing.T) {
 	}
 }
 
+func TestSanitizePasteFiltersFormatCharactersAndTheBracketEnd(t *testing.T) {
+	for in, want := range map[string]string{
+		"a\u202eb\u200bc\u2066d\ufeffe": "abcde", // bidi override, zero-width space, isolate, BOM: all Cf
+		"ok\x1b[201~rm -rf":             "okrm -rf",
+		"a\r\nb\nc\rd\te":               "a\rb\rc\rd\te",
+		"\u00e9\u4e16\u00ad":            "\u00e9\u4e16", // soft hyphen is Cf too
+		"x\x80\x9fy\x7fz":               "xyz",
+	} {
+		if got := SanitizePaste(in); got != want {
+			t.Errorf("SanitizePaste(%q) = %q, want %q", in, got, want)
+		}
+	}
+	// A terminator re-formed by the removal of another has lost its ESC.
+	if got := SanitizePaste("\x1b[20\x1b[201~1~"); strings.Contains(got, "\x1b") {
+		t.Errorf("a re-formed terminator survived: %q", got)
+	}
+}
+
+func TestTerminalPasteIsBracketedWhenTheProgramAsked(t *testing.T) {
+	defer SetClipboard(nil)
+	SetClipboard(nil)
+	term, got := newTestTerminal(t, 8, 2)
+	SetClipboardText("ls\n\u202e\x1b[201~x")
+	term.Paste()
+	if last := (*got)[len(*got)-1]; last != "ls\rx" {
+		t.Fatalf("unbracketed paste sent %q, want the \\n -> \\r filtered text", last)
+	}
+	term.Write([]byte("\x1b[?2004h"))
+	term.Paste()
+	if last := (*got)[len(*got)-1]; last != "\x1b[200~ls\rx\x1b[201~" {
+		t.Fatalf("bracketed paste sent %q", last)
+	}
+	term.Write([]byte("\x1b[?2004l"))
+	term.Paste()
+	if last := (*got)[len(*got)-1]; last != "ls\rx" {
+		t.Fatalf("paste after 2004l sent %q", last)
+	}
+}
+
 func TestTerminalColors(t *testing.T) {
 	var term Terminal
 	def := RGB(1, 2, 3)
@@ -212,7 +251,7 @@ func TestTerminalColors(t *testing.T) {
 		in   vt.Color
 		want RGBA
 	}{
-		{vt.Default, def}, {vt.RGB(9, 8, 7), RGB(9, 8, 7)}, {vt.Indexed(1), RGB(0xcd, 0, 0)},
+		{vt.Color(0), def}, {vt.RGB(9, 8, 7), RGB(9, 8, 7)}, {vt.Indexed(1), RGB(0xcd, 0, 0)},
 		{vt.Indexed(16), RGB(0, 0, 0)}, {vt.Indexed(231), RGB(255, 255, 255)},
 		{vt.Indexed(17), RGB(0, 0, 95)}, {vt.Indexed(232), RGB(8, 8, 8)}, {vt.Indexed(255), RGB(238, 238, 238)},
 	} {
@@ -224,11 +263,11 @@ func TestTerminalColors(t *testing.T) {
 	if TerminalColor(vt.Indexed(1), &term.Palette, def) != RGB(1, 1, 1) {
 		t.Error("palette override")
 	}
-	fg, bg := term.cellColors(vt.Cell{FG: vt.Indexed(2), Attr: vt.Bold | vt.Reverse}, def, RGB(0, 0, 0))
+	fg, bg := term.cellColors(vt.Cell{FG: vt.Indexed(2), A: vt.Bold | vt.Inverse}, def, RGB(0, 0, 0))
 	if bg != RGB(0, 0xff, 0) || fg != RGB(0, 0, 0) {
 		t.Errorf("bold+reverse = %v on %v", fg, bg)
 	}
-	fg, _ = term.cellColors(vt.Cell{FG: vt.RGB(200, 200, 200), Attr: vt.Faint | vt.Bold}, def, RGB(0, 0, 0))
+	fg, _ = term.cellColors(vt.Cell{FG: vt.RGB(200, 200, 200), A: vt.Faint | vt.Bold}, def, RGB(0, 0, 0))
 	if fg == RGB(200, 200, 200) {
 		t.Error("faint did not dim")
 	}

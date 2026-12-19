@@ -8,7 +8,7 @@ import (
 	"math"
 	"testing"
 
-	"github.com/go-widgets/toolkit/vt"
+	"github.com/go-widgets/vt"
 )
 
 // The default gap is 8 logical pixels (16 device pixels at dpr 2).
@@ -47,15 +47,15 @@ func TestTerminalPaddingFitsTheGridInside(t *testing.T) {
 		term := NewTerminal(1, 1, 0)
 		pad, cw, ch := term.padding(), GlyphAdvance(), GlyphHeight()
 		term.SetBounds(Rect{W: 10*cw + 2*pad, H: 4*ch + 2*pad})
-		if c, r := term.Screen().Size(); c != 10 || r != 4 {
+		if c, r := termSize(term); c != 10 || r != 4 {
 			t.Errorf("scale %v: exact fit = %d x %d, want 10 x 4", scale, c, r)
 		}
 		term.SetBounds(Rect{W: 10*cw + 2*pad - 1, H: 4*ch + 2*pad - 1})
-		if c, r := term.Screen().Size(); c != 9 || r != 3 {
+		if c, r := termSize(term); c != 9 || r != 3 {
 			t.Errorf("scale %v: one pixel short = %d x %d, want 9 x 3", scale, c, r)
 		}
 		term.SetBounds(Rect{W: 2 * pad, H: 2 * pad}) // no room: still 1 x 1
-		if c, r := term.Screen().Size(); c != 1 || r != 1 {
+		if c, r := termSize(term); c != 1 || r != 1 {
 			t.Errorf("scale %v: no room = %d x %d, want 1 x 1", scale, c, r)
 		}
 	}
@@ -79,14 +79,14 @@ func TestTerminalSetPaddingZeroIsFlushAndHugeIsBounded(t *testing.T) {
 	cw, ch := GlyphAdvance(), GlyphHeight()
 	term.SetPadding(0)
 	term.SetBounds(Rect{W: 10 * cw, H: 4 * ch})
-	if c, r := term.Screen().Size(); c != 10 || r != 4 {
+	if c, r := termSize(term); c != 10 || r != 4 {
 		t.Errorf("flush = %d x %d, want 10 x 4", c, r)
 	}
 	term.SetPadding(math.MaxInt)
 	if got := term.padding(); got != maxTerminalPadding {
 		t.Errorf("huge padding = %d, want the bound %d", got, maxTerminalPadding)
 	}
-	if c, r := term.Screen().Size(); c*cw+2*term.padDev > 10*cw || r*ch+2*term.padDev > 4*ch {
+	if c, r := termSize(term); c*cw+2*term.padDev > 10*cw || r*ch+2*term.padDev > 4*ch {
 		t.Errorf("grid %d x %d with gap %d spills out of the widget", c, r, term.padDev)
 	}
 	// The gap never pushes the grid outside the widget.

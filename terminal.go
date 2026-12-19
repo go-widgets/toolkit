@@ -6,26 +6,30 @@ package toolkit
 
 import (
 	"strings"
+	"unicode"
 	"unicode/utf8"
 
 	"github.com/go-widgets/mvvm"
 	"github.com/go-widgets/painter"
-	"github.com/go-widgets/toolkit/vt"
+	"github.com/go-widgets/vt"
 )
 
-// Terminal is a terminal emulator widget: the view of a [vt.Screen] (the
-// model, which parses the output stream) plus the keyboard encoding,
-// scrollback viewing, selection and copy/paste a terminal needs. The host
-// writes a program's output with Write and receives what the user types,
+// Terminal is a terminal emulator widget: the view of a [vt.Term] (the
+// model, github.com/go-widgets/vt, which parses the output stream and owns
+// the scrollback, the view's offset, the damage and the selection) plus the
+// keyboard encoding, scrollback viewing and copy/paste a terminal needs. The
+// host writes a program's output with Write and receives what the user types,
 // already encoded as a terminal sends it ("\r" for Enter, "\x1b[A" for the
 // up arrow, "\x03" for Ctrl-C), through OnInput.
 //
 // It is safe for untrusted output by construction: the model has no reply
-// channel and discards every string sequence (see package vt), so output
-// can neither write the clipboard, nor make links, nor type into the
-// shell. Pasted text is stripped of control characters (only tabs and
-// line ends survive, as "\r") so a paste cannot smuggle an escape sequence
-// into the input either.
+// channel unless the host sets one, and discards every string sequence (see
+// package vt), so output can neither write the clipboard, nor make links, nor
+// type into the shell. Pasted text is stripped of control characters and of
+// Unicode format characters (category Cf, the bidirectional overrides among
+// them); only tabs and line ends survive, as "\r", so a paste cannot smuggle
+// an escape sequence into the input either. When the program asked for
+// bracketed paste (mode 2004) the paste is wrapped in ESC[200~ and ESC[201~.
 //
 // Keys: Ctrl+Shift+C / Cmd+C copy the selection, Ctrl+Shift+V / Cmd+V
 // paste, Shift+PageUp / Shift+PageDown and the wheel scroll the history;
@@ -58,79 +62,109 @@ type Terminal struct {
 	padSet bool
 	padDev int // the device-pixel gap the grid was last fitted with
 
-	screen  *vt.Screen
+	screen  *vt.Term
 	offset  *mvvm.Observable[int]
 	bounded bool
 
-	selecting  bool
-	hasSel     bool
-	selA, selB vt.Pos
-	cellW      int
-	cellH      int
+	// selecting is a mouse drag in progress from anchor; anchorEv is the
+	// model's eviction count when it began (a renumbering ends the drag). The
+	// selection itself belongs to the model.
+	selecting bool
+	anchor    vt.Pos
+	anchorEv  uint64
+	cellW     int
+	cellH     int
 
-	// writing is set while Write moves the scroll offset itself: that move keeps
-	// the view on the lines it shows, so Write reports the cells that changed
-	// instead of the whole widget. snap / snapNext / dmgLo / dmgHi are the
-	// buffers of that comparison, reused between writes.
-	writing        bool
-	snap, snapNext termSnap
-	dmgLo, dmgHi   []int
+	// writing is set while the scroll offset follows the model (a Write moved
+	// it to keep the view on the lines it shows): that is not a scroll by the
+	// user, so it does not damage the whole widget. dmgLo / dmgHi / dmgRows are
+	// the buffers of the damage a Write reads, reused between writes.
+	writing      bool
+	dmgLo, dmgHi []int
+	dmgRows      []int
 }
 
 // NewTerminal returns a terminal over a new cols x rows screen keeping
-// scrollback lines of history (bounds: see [vt.New]). SetBounds refits the
-// grid to the widget's size.
+// scrollback lines of history. The size is clamped to [1, vt.MaxCols] x
+// [1, vt.MaxRows] and the scrollback to [0, vt.MaxScrollback]. SetBounds
+// refits the grid to the widget's size.
 func NewTerminal(cols, rows, scrollback int) *Terminal {
-	return &Terminal{screen: vt.New(cols, rows, scrollback)}
+	s := vt.New(min(max(cols, 1), vt.MaxCols), min(max(rows, 1), vt.MaxRows))
+	s.SetScrollbackLimit(scrollback)
+	return &Terminal{screen: s}
 }
 
-// Screen is the model the terminal shows.
-func (t *Terminal) Screen() *vt.Screen {
+// Screen is the model the terminal shows: a [vt.Term] of
+// github.com/go-widgets/vt (it used to return the in-repo
+// toolkit/vt Screen, a different type: a breaking change).
+func (t *Terminal) Screen() *vt.Term {
 	if t.screen == nil {
-		t.screen = vt.New(80, 24, 1000)
+		t.screen = vt.New(80, 24)
+		t.screen.SetScrollbackLimit(1000)
 	}
 	return t.screen
 }
 
 // ScrollOffset is how many lines the view is scrolled back from the live
-// bottom (0: following the output).
+// bottom (0: following the output). The model owns the offset; setting this
+// value scrolls it.
 func (t *Terminal) ScrollOffset() *mvvm.Observable[int] {
+	s := t.Screen()
 	if t.offset == nil {
-		t.offset = mvvm.NewObservable(0)
-		// Every line moves when the view scrolls, unless Write did it to stay put.
-		t.offset.Subscribe(func(int) {
-			if !t.writing {
-				t.MarkDirty()
+		t.offset = mvvm.NewObservable(s.ViewOffset())
+		// Every line moves when the view scrolls, unless the model did it to stay put.
+		t.offset.Subscribe(func(v int) {
+			if t.writing {
+				return
 			}
+			s.ScrollView(v - s.ViewOffset())
+			if got := s.ViewOffset(); got != v { // clamped by the history, or on the alternate screen
+				t.offset.Set(got)
+			}
+			t.MarkDirty()
 		})
 	}
+	t.syncOffset()
 	return t.offset
+}
+
+// syncOffset makes the observable say what the model's view offset is, without
+// reporting damage: the model moved it itself (output while scrolled back).
+func (t *Terminal) syncOffset() {
+	if t.offset != nil && t.offset.Get() != t.Screen().ViewOffset() {
+		t.writing = true
+		t.offset.Set(t.Screen().ViewOffset())
+		t.writing = false
+	}
 }
 
 // Write feeds program output to the screen. A view scrolled back stays on
 // the lines it shows; a view at the bottom follows the output.
 //
-// When the terminal is hosted, the cells the output changed (and the cursor's
+// When the terminal is hosted, the cells the output wrote (and the cursor's
 // old and new cell) are reported as one rectangle per changed row; output that
-// moves every row (a scroll) reports the whole widget. A host that writes to
-// [Terminal.Screen] directly must call MarkDirty itself.
+// moves every row (a scroll), and any output while the view is scrolled back,
+// reports the whole widget. A selection the output touched is cleared by the
+// model and its cells are reported too. A host that writes to [Terminal.Screen]
+// directly must call MarkDirty itself.
 func (t *Terminal) Write(p []byte) (int, error) {
 	s := t.Screen()
 	hosted := t.DamageSink() != nil
+	var (
+		cur0 termCursor
+		sel0 termSel
+		ev0  uint64
+	)
 	if hosted {
-		t.capture(&t.snap)
+		s.ClearDamage()
+		cur0, sel0, ev0 = t.cursorState(), t.selState(), s.Evicted()
 	}
-	before := s.ScrollbackLen()
-	t.writing = true
-	n, err := s.Write(p)
-	if off := t.ScrollOffset().Get(); off > 0 {
-		t.ScrollOffset().Set(min(off+s.ScrollbackLen()-before, s.ScrollbackLen()))
-	}
-	t.writing = false
+	s.Write(p)
+	t.syncOffset()
 	if hosted {
-		t.markWritten()
+		t.markWritten(cur0, sel0, ev0)
 	}
-	return n, err
+	return len(p), nil
 }
 
 // ScrollBy moves the view n lines back into the history (negative: toward
@@ -139,42 +173,53 @@ func (t *Terminal) ScrollBy(n int) {
 	t.ScrollOffset().Set(min(max(t.ScrollOffset().Get()+n, 0), t.Screen().ScrollbackLen()))
 }
 
-// Selection is the selected text ("" without a selection).
+// Selection is the selected text ("" without a selection). The model owns the
+// selection: it follows its text into the history, and is cleared when the
+// text under it changes, the screen is resized or switched.
 func (t *Terminal) Selection() string {
-	if !t.hasSel {
-		return ""
-	}
-	return t.Screen().Text(t.selA, t.selB)
+	return t.Screen().SelectionText()
 }
 
 // ClearSelection drops the selection.
 func (t *Terminal) ClearSelection() {
 	old := t.selState()
-	t.hasSel, t.selecting = false, false
+	t.selecting = false
+	t.Screen().ClearSelection()
 	t.markSelection(old)
 }
 
 // Copy puts the selection on the clipboard and reports whether there was one.
 func (t *Terminal) Copy() bool {
-	if !t.hasSel {
+	if _, _, ok := t.Screen().Selection(); !ok {
 		return false
 	}
 	SetClipboardText(t.Selection())
 	return true
 }
 
-// Paste sends the clipboard's text as input, without its control
-// characters.
+// Paste sends the clipboard's text as input, without its control characters.
+// When the program enabled bracketed paste (DECSET 2004) the text is wrapped
+// in ESC[200~ and ESC[201~, so the program can tell a paste from typing; the
+// text cannot contain the closing sequence (see [SanitizePaste]).
 func (t *Terminal) Paste() {
-	if s := SanitizePaste(ClipboardText()); s != "" {
-		t.send(s)
+	s := SanitizePaste(ClipboardText())
+	if s == "" {
+		return
 	}
+	if t.Screen().Has(vt.ModeBracketedPaste) {
+		s = "\x1b[200~" + s + "\x1b[201~"
+	}
+	t.send(s)
 }
 
 // SanitizePaste keeps the printable text of s, tabs, and line ends (as
-// "\r", what Enter sends): an escape sequence, a C1 control or invalid
-// UTF-8 in pasted text never reaches the program.
+// "\r", what Enter sends): an escape sequence, a C1 control, a Unicode
+// format character (category Cf: zero-width and bidirectional controls that
+// hide or reorder what a command says) or invalid UTF-8 in pasted text never
+// reaches the program. The bracketed-paste terminator ESC[201~ is removed
+// whole, so no tail of it is left either.
 func SanitizePaste(s string) string {
+	s = strings.ReplaceAll(s, "\x1b[201~", "")
 	s = strings.ReplaceAll(s, "\r\n", "\r")
 	var b strings.Builder
 	for _, r := range s {
@@ -183,7 +228,7 @@ func SanitizePaste(s string) string {
 			b.WriteByte('\r')
 		case r == '\t':
 			b.WriteByte('\t')
-		case r < 0x20 || r >= 0x7f && r <= 0x9f || r == utf8.RuneError:
+		case r < 0x20 || r >= 0x7f && r <= 0x9f || r == utf8.RuneError || unicode.Is(unicode.Cf, r):
 		default:
 			b.WriteRune(r)
 		}
@@ -288,10 +333,10 @@ func (t *Terminal) CellHeight() int { return t.cellH }
 // positive, else the font's advance and height) and refits the grid to the
 // bounds, telling OnResize when that changes the grid.
 func (t *Terminal) refit() {
-	oc, or := t.Screen().Size()
+	oc, or := t.Screen().Cols(), t.Screen().Rows()
 	ow, oh, op := t.cellW, t.cellH, t.padDev
 	t.fit()
-	if nc, nr := t.Screen().Size(); nc != oc || nr != or || t.cellW != ow || t.cellH != oh || t.padDev != op {
+	if nc, nr := t.Screen().Cols(), t.Screen().Rows(); nc != oc || nr != or || t.cellW != ow || t.cellH != oh || t.padDev != op {
 		t.MarkDirty() // every cell moved
 	}
 }
@@ -314,14 +359,15 @@ func (t *Terminal) fit() {
 	// outside the box (a cell larger than the box already was).
 	pad := max(min(t.padding(), min(r.W-t.cellW, r.H-t.cellH)/2), 0)
 	t.padDev = pad
-	cols, rows := max((r.W-2*pad)/t.cellW, 1), max((r.H-2*pad)/t.cellH, 1)
+	cols, rows := min(max((r.W-2*pad)/t.cellW, 1), vt.MaxCols), min(max((r.H-2*pad)/t.cellH, 1), vt.MaxRows)
 	s := t.Screen()
-	if c, rw := s.Size(); c == cols && rw == rows {
+	if s.Cols() == cols && s.Rows() == rows {
 		return
 	}
 	s.Resize(cols, rows)
-	cols, rows = s.Size()
-	t.ScrollBy(0)
+	t.syncOffset()
+	t.selecting = false
+	cols, rows = s.Cols(), s.Rows()
 	if t.OnResize != nil {
 		t.OnResize(cols, rows)
 	}
@@ -338,12 +384,12 @@ var termPalette = [16]RGBA{
 // TerminalColor resolves a cell colour against palette (16 entries; zero
 // entries fall back to xterm's) and def, the default colour.
 func TerminalColor(c vt.Color, palette *[16]RGBA, def RGBA) RGBA {
-	if r, g, b, ok := c.RGB(); ok {
+	if r, g, b, ok := c.Direct(); ok {
 		return RGB(r, g, b)
 	}
 	n, ok := c.Index()
 	switch {
-	case !ok:
+	case !ok || n < 0 || n > 255:
 		return def
 	case n < 16:
 		if palette[n].A != 0 {
@@ -352,44 +398,33 @@ func TerminalColor(c vt.Color, palette *[16]RGBA, def RGBA) RGBA {
 		return termPalette[n]
 	case n < 232:
 		n -= 16
-		level := func(v uint8) uint8 {
+		level := func(v int) uint8 {
 			if v == 0 {
 				return 0
 			}
-			return 55 + v*40
+			return uint8(55 + v*40)
 		}
 		return RGB(level(n/36), level(n/6%6), level(n%6))
 	}
-	g := 8 + (n-232)*10
+	g := uint8(8 + (n-232)*10)
 	return RGB(g, g, g)
 }
 
 // cellColors is the ink and ground a cell paints with.
 func (t *Terminal) cellColors(c vt.Cell, fg0, bg0 RGBA) (fg, bg RGBA) {
 	fgc := c.FG
-	if n, ok := fgc.Index(); ok && n < 8 && c.Attr&vt.Bold != 0 {
+	if n, ok := fgc.Index(); ok && n < 8 && c.A&vt.Bold != 0 {
 		fgc = vt.Indexed(n + 8) // bold brightens, as xterm does
 	}
 	fg = TerminalColor(fgc, &t.Palette, fg0)
 	bg = TerminalColor(c.BG, &t.Palette, bg0)
-	if c.Attr&vt.Faint != 0 {
+	if c.A&vt.Faint != 0 {
 		fg = blendRGBA(fg, bg, 0.5)
 	}
-	if c.Attr&vt.Reverse != 0 {
+	if c.A&vt.Inverse != 0 {
 		fg, bg = bg, fg
 	}
 	return fg, bg
-}
-
-func (t *Terminal) selected(p vt.Pos) bool {
-	if !t.hasSel {
-		return false
-	}
-	a, b := t.selA, t.selB
-	if b.Before(a) {
-		a, b = b, a
-	}
-	return !p.Before(a) && !b.Before(p)
 }
 
 // asciiCells holds the one-rune string of every ASCII rune. string(r)
@@ -421,43 +456,52 @@ func (t *Terminal) Draw(p painter.Painter, theme *Theme) {
 		return
 	}
 	s := t.Screen()
-	cols, rows := s.Size()
-	first := s.ScrollbackLen() - t.ScrollOffset().Get()
+	cols, rows := s.Cols(), s.Rows()
+	first := s.ViewPos(0, 0).Line
+	sel := t.selState()
 	pad := t.padDev
 	cx, cy, vis := s.Cursor()
-	vis = vis && t.ScrollOffset().Get() == 0
+	vis = vis && s.ViewOffset() == 0
 	clr, canClip := p.(painter.Clipper)
 	for row := 0; row < rows; row++ {
-		line := s.Line(first + row)
-		for col := 0; col < len(line) && col < cols; col++ {
-			c := line[col]
+		slo, shi, selRow := sel.cols(first+row, cols)
+		for col := 0; col < cols; col++ {
+			c := s.ViewCell(row, col)
+			if c.Wide == 2 {
+				continue // the tail of a wide character: its lead draws both cells
+			}
+			span := 1
+			if c.Wide == 1 && col+1 < cols {
+				span = 2
+			}
 			fg, bg := t.cellColors(c, fg0, bg0)
-			if t.selected(vt.Pos{Line: first + row, Col: col}) {
+			if selRow && col <= shi && col+span-1 >= slo {
 				fg, bg = bg0, theme.Accent
 			}
-			if vis && col == cx && row == cy {
+			if vis && row == cy && cx >= col && cx < col+span {
 				fg, bg = bg, fg
 			}
-			x, y := r.X+pad+col*t.cellW, r.Y+pad+row*t.cellH
+			x, y, w := r.X+pad+col*t.cellW, r.Y+pad+row*t.cellH, span*t.cellW
 			if bg != bg0 {
-				fillRect(p, x, y, t.cellW, t.cellH, bg)
+				fillRect(p, x, y, w, t.cellH, bg)
 			}
-			if c.Rune != 0 && c.Rune != ' ' && c.Attr&vt.Conceal == 0 {
-				// A glyph never leaves its own cell, whatever the font's metrics
-				// say: the damage of one cell is then exact.
+			if c.R != 0 && c.R != ' ' && c.A&vt.Hidden == 0 {
+				// A glyph never leaves its own cell (two for a wide character),
+				// whatever the font's metrics say: the damage of one cell is then
+				// exact.
 				if canClip {
-					clr.PushClip(painter.Rect{X: x, Y: y, W: t.cellW, H: t.cellH})
+					clr.PushClip(painter.Rect{X: x, Y: y, W: w, H: t.cellH})
 				}
-				t.drawText(p, x, y, runeText(c.Rune), fg)
+				t.drawText(p, x, y, runeText(c.R), fg)
 				if canClip {
 					clr.PopClip()
 				}
 			}
-			if c.Attr&vt.Underline != 0 {
-				fillRect(p, x, y+t.cellH-1, t.cellW, 1, fg)
+			if c.A&vt.Underline != 0 {
+				fillRect(p, x, y+t.cellH-1, w, 1, fg)
 			}
-			if c.Attr&vt.Strike != 0 {
-				fillRect(p, x, y+t.cellH/2, t.cellW, 1, fg)
+			if c.A&vt.Strike != 0 {
+				fillRect(p, x, y+t.cellH/2, w, 1, fg)
 			}
 		}
 	}
@@ -534,11 +578,10 @@ func (t *Terminal) ClaimsKey(ev Event) bool {
 
 func (t *Terminal) posAt(x, y int) vt.Pos {
 	s := t.Screen()
-	cols, rows := s.Size()
 	pad := t.padDev
-	col := min(max((x-pad)/max(t.cellW, 1), 0), cols-1)
-	row := min(max((y-pad)/max(t.cellH, 1), 0), rows-1)
-	return vt.Pos{Line: s.ScrollbackLen() - t.ScrollOffset().Get() + row, Col: col}
+	col := min(max((x-pad)/max(t.cellW, 1), 0), s.Cols()-1)
+	row := min(max((y-pad)/max(t.cellH, 1), 0), s.Rows()-1)
+	return s.ViewPos(row, col)
 }
 
 // OnEvent handles typing, the clipboard keys, scrolling and selection.
@@ -564,7 +607,7 @@ func (t *Terminal) onEvent(ev Event) {
 		t.send(ev.Code)
 	case EventKeyDown:
 		a, seq := keyAction(ev)
-		_, rows := t.Screen().Size()
+		rows := t.Screen().Rows()
 		switch a {
 		case termSend:
 			t.send(seq)
@@ -580,13 +623,21 @@ func (t *Terminal) onEvent(ev Event) {
 	case EventScroll:
 		t.ScrollBy(-ev.Delta)
 	case EventClick:
-		t.selA = t.posAt(ev.X, ev.Y)
-		t.selB = t.selA
-		t.selecting, t.hasSel = true, false
+		s := t.Screen()
+		t.anchor, t.anchorEv = t.posAt(ev.X, ev.Y), s.Evicted()
+		t.selecting = true
+		s.ClearSelection()
 	case EventMouseDrag:
+		s := t.Screen()
+		if t.selecting && s.Evicted() != t.anchorEv {
+			t.selecting = false // the lines were renumbered under the anchor
+		}
 		if t.selecting {
-			t.selB = t.posAt(ev.X, ev.Y)
-			t.hasSel = t.selA != t.selB
+			if p := t.posAt(ev.X, ev.Y); p != t.anchor {
+				s.SetSelection(t.anchor, p)
+			} else {
+				s.ClearSelection()
+			}
 		}
 	case EventMouseUp:
 		t.selecting = false
@@ -596,10 +647,8 @@ func (t *Terminal) onEvent(ev Event) {
 // A11y reports the terminal as a textbox whose value is the visible text.
 func (t *Terminal) A11y() A11yInfo {
 	s := t.Screen()
-	cols, rows := s.Size()
-	first := s.ScrollbackLen() - t.ScrollOffset().Get()
 	return A11yInfo{Role: RoleTextbox, Name: "Terminal", Disabled: t.Disabled().Get(),
-		Value: s.Text(vt.Pos{Line: first}, vt.Pos{Line: first + rows - 1, Col: cols - 1})}
+		Value: s.Text(s.ViewPos(0, 0), s.ViewPos(s.Rows()-1, s.Cols()-1))}
 }
 
 var _ Accessible = (*Terminal)(nil)

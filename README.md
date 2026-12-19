@@ -120,7 +120,7 @@ every native target Go ships.
 | Action       | `Button`, `ToggleButton`, `CheckButton`, `RadioButton` + `RadioGroup`, `Switch`, `SplitButton`, `IconButton`, `CycleButton`, `Chip`, `SegmentedBar` |
 | History      | `UndoStack` (an application's command history: `Do`/`Push` steps that undo and redo themselves, labels, a limit, re-entrancy guarded; `Bind` keeps an Undo and a Redo `Action` enabled exactly when there is something to undo or redo); a `TextView`'s own history as a value (`History`/`SetHistory`, so one view showing several documents keeps each one's undo apart), `CanUndo`/`CanRedo`, `OnHistory`, `ReplaceText` (an undoable whole-buffer replace) |
 | Input        | `Entry`, `TextView` (and so `CodeEditor`) + `Selection` + IME preview + `Composer` (`SetPreedit` with cursor and underline segments, bounded to 256 runes, `CommitText`, `CancelPreedit`, `CompositionRect` for the candidate window; `FocusedComposition(root)` finds the focused field, and the Cocoa, GTK and Win32 hosts of `go-widgets/window` drive it) + `textinput.Client` (`github.com/go-widgets/textinput`: UTF-16 offsets, marked-text composition, `ReplaceInput`, `InputRect`) + optional `Highlighter` (syntax spans) + `ShowLineNumbers` gutter + size-to-content (`NoVerticalScroll` lays out every line, keeps the horizontal bar; `PreferredHeight()` is an `Observable[int]` following lines, font and width), `SpinButton`, `Scale`, `RangeSlider`, `SearchEntry`, `TagField`, `ComboBox`, `FormField`, `Validate`/`Rule` |
-| Terminal     | `Terminal` (an xterm-subset emulator over the pure-Go `vt.Screen` model: cursor movement, erase, insert/delete, scroll regions, SGR 16/256/truecolor, bounded scrollback, selection + copy/paste, key encoding, `ClaimsKey` for hosts with global shortcuts, `SetFont` + `SetCellSize` (pin a cell box such as 16x16 and an OpenType face; the grid is refitted and `OnResize` fires, like `TerminalView.SetCellSize`), `SetPadding` (a gap between the frame and the cell grid, `DefaultTerminalPadding` = 8 logical px on every side, scaled with `MetricScale`; the grid is fitted inside it, so a host that sized the widget as cols×cell width gets fewer columns and rows (3 each with the default 6x7 bitmap font at scale 1, 1 each from 16 px cells) — `SetPadding(0)` restores the flush layout); safe for untrusted output — no reply channel, every OSC/DCS/APC string discarded, so no clipboard write, no links, no title, no reports; parser fuzzed), `TerminalView` (Cols×Rows `TermCell` grid, block cursor, wrap/scroll, per-cell FG/BG) |
+| Terminal     | `Terminal` (an xterm-subset emulator over the pure-Go `github.com/go-widgets/vt` `vt.Term` model (the in-repo `toolkit/vt` is deprecated): wide cells, bracketed paste, cursor movement, erase, insert/delete, scroll regions, SGR 16/256/truecolor, bounded scrollback, selection + copy/paste, key encoding, `ClaimsKey` for hosts with global shortcuts, `SetFont` + `SetCellSize` (pin a cell box such as 16x16 and an OpenType face; the grid is refitted and `OnResize` fires, like `TerminalView.SetCellSize`), `SetPadding` (a gap between the frame and the cell grid, `DefaultTerminalPadding` = 8 logical px on every side, scaled with `MetricScale`; the grid is fitted inside it, so a host that sized the widget as cols×cell width gets fewer columns and rows (3 each with the default 6x7 bitmap font at scale 1, 1 each from 16 px cells) — `SetPadding(0)` restores the flush layout); safe for untrusted output — no reply channel, every OSC/DCS/APC string discarded, so no clipboard write, no links, no title, no reports; parser fuzzed), `TerminalView` (Cols×Rows `TermCell` grid, block cursor, wrap/scroll, per-cell FG/BG) |
 | Selection    | `ListBox`, `TreeView`, `DropDown`                                  |
 | Wrapped text | `WrapList` (read-only, scrollable items wrapped to the widget's own width, re-wrapped on resize, one line pitch above the glyph box so lines never overlap, never a line wider than the widget; a `WidthMeasurer`, so a column sizes it with `AddNatural`) |
 | Containers   | `Container` + swappable `Layout` (`FitLayout`, `BoxLayout`, `BorderLayout`, `CardLayout`, `FlowLayout`); convenience wrappers `HBox`, `VBox` (flex, fixed or measured children, and `AddOptional`: a fixed child left out, with the ones after it, when the flexible children would keep less than a given room), `Grid`, `Frame`, `Dock`, `Border`, `Stack`, `Overlay`, `Paned`, `Splitter` (N panes with draggable, focusable dividers after the WAI-ARIA window-splitter pattern: fixed panes sized by an `mvvm.Observable`, flexible ones by weight, min/max, collapse on double-click, Enter or a drag to the minimum, a `Default` size or weight a double-click restores on a divider with nothing to collapse, arrows/Home/End/Enter, 3:1 divider and focus ring, resize cursor; panes close and reopen through `Open(i)`, an `mvvm.Observable`, the last `Essential` pane refusing, with `ClosablePane` for a titled header and a close button), `Expander`, `Accordion`, `ListPane` (a framed list over a bar of joined square icon buttons, Add / Remove / `Extra`, in the `ListBarMac`, `ListBarWindows` or `ListBarGNOME` style, `ListBarStyleFor(goos)` choosing the platform's; the bar is a toolbar for assistive technology, Delete fires Remove, Backspace too on Mac); declarative `Node` builder + `ViewController` (`LookupAs`) |
@@ -492,12 +492,27 @@ calling `Scene.Invalidate`:
 - **`LogView`**, **`Terminal`** and **`Spreadsheet`** report their own damage.
   `LogView`: an append that does not scroll damages only the new rows (plus the
   scrollbar strip when it grows); a scroll, eviction or resize damages the whole
-  view. `Terminal`: a write damages one band per changed row (first to last
-  changed cell, cursor cells included), a scroll or resize the whole view, a
+  view. `Terminal`: the damage is the model's own (`vt.Term`'s `DirtyRows` /
+  `DirtySpan`): a write damages one band per written row (first to last written
+  cell, cursor cells included, widened to whole wide characters), a scroll, a
+  resize, or any output while the view is scrolled back the whole view, a
   selection change the cells whose highlight flipped; each glyph is clipped to
-  its cell, as in `TerminalView`, so a wide or proportional glyph cannot leave
-  the cell that is damaged. A host that writes to
-  `Screen()` directly or changes `Palette` calls `MarkDirty()` itself.
+  its cell (two cells for a wide character), as in `TerminalView`, so a wide or
+  proportional glyph cannot leave the cell that is damaged. vt does not compare
+  values, so rewriting a cell with its own content damages it. A host that
+  writes to `Screen()` directly or changes `Palette` calls `MarkDirty()` itself.
+- **`Terminal` is on `github.com/go-widgets/vt` v0.5.0** (wide cells, alternate
+  screen, an owned selection, bracketed paste). **Breaking (minor bump below
+  v1):** `Terminal.Screen()` now returns `*vt.Term` of that module instead of the
+  toolkit's `*vt.Screen` (`Size()` is `Cols()`/`Rows()`, `Line` is `Cell`/
+  `ViewCell`, `Reverse`/`Conceal` are `Inverse`/`Hidden`), and `TerminalColor`
+  takes that module's `vt.Color`. The selection and the view offset are the
+  model's; `Selection()` is `SelectionText()`. `SanitizePaste` also drops Unicode
+  format characters (category Cf, the bidirectional overrides among them) and
+  `ESC[201~`; with bracketed paste on (DECSET 2004) `Paste` wraps the text in
+  `ESC[200~` / `ESC[201~`, otherwise `\n` is sent as `\r` as before. The
+  in-repo `toolkit/vt` package is **deprecated** (kept, not deleted): use
+  `github.com/go-widgets/vt`.
   `Spreadsheet`: `SetCell` damages the visible cells whose value changed
   (dependents included; the whole sheet past 8), a selection move the old and
   new cell and their headers, an editor keystroke the edited cell, a scroll,

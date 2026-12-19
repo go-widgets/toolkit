@@ -7,10 +7,13 @@ package toolkit
 import (
 	"testing"
 
-	"github.com/go-widgets/toolkit/vt"
+	"github.com/go-widgets/vt"
 )
 
 func tpos(line, col int) vt.Pos { return vt.Pos{Line: line, Col: col} }
+
+// termSize is the terminal's grid, columns then rows.
+func termSize(t *Terminal) (int, int) { return t.Screen().Cols(), t.Screen().Rows() }
 
 // hostedTerm is an 8 x 4 terminal of 8 x 12 cells flush against its frame.
 func hostedTerm() (*Terminal, *recSink) {
@@ -46,11 +49,22 @@ func TestTerminalWriteDamagesTheChangedCellsAndTheCursor(t *testing.T) {
 	expectRects(t, s, Rect{X: 16, Y: 0, W: 8, H: 12}, Rect{X: 32, Y: 24, W: 16, H: 12})
 }
 
-func TestTerminalWriteOfIdenticalContentDamagesNothing(t *testing.T) {
+// vt reports the cells a write touched without comparing values (it keeps no
+// copy of the screen), so rewriting a cell with its own content damages it.
+func TestTerminalWriteOfIdenticalContentDamagesTheWrittenSpan(t *testing.T) {
 	tm, s := hostedTerm()
 	tm.Write([]byte("ab\x1b[H"))
 	s.got = nil
 	tm.Write([]byte("ab\x1b[H"))
+	expectRects(t, s, Rect{X: 0, Y: 0, W: 16, H: 12})
+}
+
+// A write that changes nothing (a cursor report request, say) damages nothing.
+func TestTerminalWriteOfNothingDamagesNothing(t *testing.T) {
+	tm, s := hostedTerm()
+	tm.Write([]byte("ab"))
+	s.got = nil
+	tm.Write(nil)
 	expectRects(t, s)
 }
 
@@ -62,30 +76,132 @@ func TestTerminalScrollingWriteDamagesAll(t *testing.T) {
 	expectRects(t, s, Rect{})
 }
 
+// The model keeps a scrolled-back view on the lines it shows, and reports any
+// output while scrolled back as damaging the whole view.
 func TestTerminalScrolledBackViewStaysPutOnOutput(t *testing.T) {
 	tm, s := hostedTerm()
 	tm.Write([]byte("1\r\n2\r\n3\r\n4\r\n5\r\n6"))
 	tm.ScrollBy(2)
 	s.got = nil
 	tm.Write([]byte("\r\n7"))
-	expectRects(t, s) // the lines on display did not change
+	expectRects(t, s, Rect{})
+	if got := tm.ScrollOffset().Get(); got != 3 {
+		t.Fatalf("offset %d, want 3 (the view stayed on its lines)", got)
+	}
+	if got := tm.Screen().ViewOffset(); got != 3 {
+		t.Fatalf("model offset %d, want 3", got)
+	}
 }
 
-// Scrollback lines keep the width they had: after a resize the snapshot
-// truncates the wider ones and pads the narrower ones.
-func TestTerminalSnapshotNormalisesScrollbackWidths(t *testing.T) {
-	for _, cols := range []int{4, 12} {
-		tm, s := hostedTerm()
-		tm.Write([]byte("1\r\n2\r\n3\r\n4\r\n5\r\n6"))
-		tm.ScrollBy(2)
-		tm.Screen().Resize(cols, 4)
-		s.got = nil
-		tm.Write([]byte("\r\n7"))
-		var a, b termSnap
-		tm.capture(&a)
-		tm.capture(&b)
-		if len(a.cells) != cols*4 || a.cols != cols {
-			t.Fatalf("cols %d: snapshot has %d cells over %d cols", cols, len(a.cells), a.cols)
+// The observable follows the model's clamping and the alternate screen (which
+// has no history), and a stale one is resynchronised on read.
+func TestTerminalScrollOffsetFollowsTheModel(t *testing.T) {
+	tm, s := hostedTerm()
+	tm.Write([]byte("1\r\n2\r\n3\r\n4\r\n5\r\n6"))
+	tm.ScrollOffset().Set(99)
+	if got := tm.ScrollOffset().Get(); got != tm.Screen().ScrollbackLen() {
+		t.Fatalf("offset %d, want the history length %d", got, tm.Screen().ScrollbackLen())
+	}
+	tm.Screen().ScrollView(-1) // the model moved by itself
+	if got := tm.ScrollOffset().Get(); got != tm.Screen().ViewOffset() {
+		t.Fatalf("stale offset %d, model %d", got, tm.Screen().ViewOffset())
+	}
+	s.got = nil
+	tm.Write([]byte("\x1b[?1049h"))
+	tm.ScrollOffset().Set(2) // no history on the alternate screen
+	if got := tm.ScrollOffset().Get(); got != 0 {
+		t.Fatalf("alternate screen offset %d, want 0", got)
+	}
+}
+
+// A wide character takes two cells: its band covers both, and so does the
+// cursor sitting on either.
+func TestTerminalWideCellDamageCoversBothCells(t *testing.T) {
+	tm, s := hostedTerm()
+	tm.Write([]byte("\x1b[1;3H世\x1b[H"))
+	s.got = nil
+	tm.Write([]byte("\x1b[1;3H")) // the cursor onto the lead
+	tm.Write([]byte("\x1b[1;4H")) // then onto the tail
+	if len(s.got) == 0 {
+		t.Fatal("no damage for the cursor moves")
+	}
+	for _, r := range s.got {
+		if r.X%8 != 0 || r.W%8 != 0 {
+			t.Fatalf("%v cuts a cell", r)
+		}
+	}
+	s.got = nil
+	tm.Write([]byte("\x1b[1;4Hx")) // overwrite the tail: the pair is rewritten
+	if len(s.got) != 1 || s.got[0].X > 16 || s.got[0].X+s.got[0].W < 32 {
+		t.Fatalf("got %v, want a band over columns 2-3", s.got)
+	}
+}
+
+// A band that starts on a tail or ends on a lead is widened to the whole pair.
+func TestTerminalBandsAreWidenedToWholeWidePairs(t *testing.T) {
+	tm, s := hostedTerm()
+	tm.Write([]byte("世"))
+	s.got = nil
+	tm.markBand(0, 1, 1) // the tail alone
+	expectRects(t, s, Rect{X: 0, Y: 0, W: 16, H: 12})
+	tm.markBand(0, 0, 0) // the lead alone
+	expectRects(t, s, Rect{X: 0, Y: 0, W: 16, H: 12})
+}
+
+// Dragging back onto the anchor drops the selection; a drag whose lines were
+// renumbered by an eviction is over.
+func TestTerminalDragBackToTheAnchorAndAcrossAnEviction(t *testing.T) {
+	cw, ch := GlyphAdvance(), GlyphHeight()
+	tm, _ := newTestTerminal(t, 8, 2)
+	tm.Write([]byte("hello"))
+	tm.OnEvent(Event{Kind: EventClick, X: cw, Y: 0})
+	tm.OnEvent(Event{Kind: EventMouseDrag, X: 3 * cw, Y: 0})
+	if tm.Selection() != "ell" {
+		t.Fatalf("selection %q, want ell", tm.Selection())
+	}
+	tm.OnEvent(Event{Kind: EventMouseDrag, X: cw, Y: 0})
+	if tm.Selection() != "" {
+		t.Fatalf("selection %q after dragging back to the anchor", tm.Selection())
+	}
+	small := NewTerminal(8, 2, 1)
+	small.SetPadding(0)
+	small.SetBounds(Rect{W: 8 * cw, H: 2 * ch})
+	small.Write([]byte("a\r\nb\r\nc"))
+	small.OnEvent(Event{Kind: EventClick, X: 0, Y: 0})
+	small.Write([]byte("\r\nd\r\ne")) // evicts lines: the anchor is stale
+	small.OnEvent(Event{Kind: EventMouseDrag, X: 3 * cw, Y: ch})
+	if small.Selection() != "" || small.selecting {
+		t.Fatalf("a drag across an eviction made a selection %q", small.Selection())
+	}
+}
+
+func TestTerminalWideCellIsDrawnOnceAcrossTwoColumns(t *testing.T) {
+	tm, _ := hostedTerm()
+	tm.Write([]byte("a世b"))
+	p := &swipeRec{}
+	tm.Draw(p, DefaultLight())
+	want := []Rect{{X: 7, Y: 5, W: 8, H: 12}, {X: 7 + 8, Y: 5, W: 16, H: 12}, {X: 7 + 24, Y: 5, W: 8, H: 12}}
+	if len(p.clips) != len(want) {
+		t.Fatalf("clips %v, want %v", p.clips, want)
+	}
+	for i := range want {
+		if p.clips[i] != want[i] {
+			t.Fatalf("clips %v, want %v", p.clips, want)
+		}
+	}
+}
+
+func TestTerminalCursorOnAWidePairInvertsBothCells(t *testing.T) {
+	tm, _ := newTestTerminal(t, 6, 2)
+	cw, ch := GlyphAdvance(), GlyphHeight()
+	w, h := 6*cw, 2*ch
+	theme := DefaultLight()
+	for _, seq := range []string{"世\x1b[1;1H", "世\x1b[1;2H"} { // on the lead, then the tail
+		tm.Write([]byte("\x1b[2J\x1b[H" + seq))
+		buf := makeSurface(w, h)
+		tm.Draw(newP(buf, w), theme)
+		if pixelAt(buf, w, 2*cw-1, 1) != theme.OnSurface || pixelAt(buf, w, 0, 1) != theme.OnSurface {
+			t.Errorf("%q: the cursor did not invert both cells", seq)
 		}
 	}
 }
@@ -141,12 +257,12 @@ func TestTerminalSelectionDamagesTheHighlightedCells(t *testing.T) {
 	tm, s := hostedTerm()
 	tm.Write([]byte("abcdefgh\r\nijklmnop"))
 	s.got = nil
-	tm.selA, tm.selB, tm.hasSel = tpos(0, 1), tpos(0, 3), true
+	tm.Screen().SetSelection(tpos(0, 1), tpos(0, 3))
 	tm.markSelection(termSel{})
 	expectRects(t, s, Rect{X: 8, Y: 0, W: 24, H: 12})
 	// Extend across to the second row: row 0 grows to its end, row 1 appears.
 	old := tm.selState()
-	tm.selB = tpos(1, 2)
+	tm.Screen().SetSelection(tpos(0, 1), tpos(1, 2))
 	tm.markSelection(old)
 	expectRects(t, s, Rect{X: 8, Y: 0, W: 56, H: 12}, Rect{X: 0, Y: 12, W: 24, H: 12})
 	// Dropping it damages what it covered.
@@ -200,7 +316,7 @@ func TestTerminalWithoutCellMetricsDamagesAll(t *testing.T) {
 			t.Errorf("%s write: got %v, want the whole widget", name, s.got)
 		}
 		s.got = nil
-		tm.selA, tm.selB, tm.hasSel = tpos(0, 1), tpos(0, 3), true
+		tm.Screen().SetSelection(tpos(0, 1), tpos(0, 3))
 		tm.markSelection(termSel{})
 		if len(s.got) != 1 || s.got[0] != (Rect{}) {
 			t.Errorf("%s selection: got %v, want the whole widget", name, s.got)
@@ -232,29 +348,51 @@ func TestTerminalUnhostedSelectionAllocatesNothing(t *testing.T) {
 	tm.ScrollOffset()
 	tm.Write([]byte("abcdefgh"))
 	old := termSel{}
-	tm.selA, tm.selB, tm.hasSel = tpos(0, 1), tpos(0, 3), true
+	tm.Screen().SetSelection(tpos(0, 1), tpos(0, 3))
 	if got := testing.AllocsPerRun(100, func() { tm.markSelection(old) }); got != 0 {
 		t.Fatalf("unhosted selection report allocated %.1f objs/op", got)
 	}
 }
 
-// A selection is anchored to scrollback lines: when output pushes lines into
-// the scrollback it moves on screen even if no visible cell changed, so the
-// whole widget is reported; without a selection only the cursor moved.
-func TestTerminalSelectionAnchoredToScrollbackDamagesAllOnScroll(t *testing.T) {
+// The model keeps a selection on the same text when output scrolls it into
+// the history, and clears it when a cell inside it changes.
+func TestTerminalSelectionKeptAcrossScrollAndClearedOnChange(t *testing.T) {
 	tm, s := hostedTerm()
-	tm.Write([]byte("\x1b[4;1H")) // cursor on the last row of a blank screen
-	s.got = nil
-	tm.Write([]byte("\n")) // a blank line scrolls into the scrollback
-	for _, r := range s.got {
-		if r == (Rect{}) {
-			t.Fatalf("no selection: got the whole widget %v", s.got)
-		}
+	tm.Write([]byte("abc\r\ndef"))
+	tm.Screen().SetSelection(tpos(0, 0), tpos(0, 2))
+	tm.Write([]byte("\r\n\r\n\r\n\r\n")) // "abc" is now in the history
+	if got := tm.Selection(); got != "abc" {
+		t.Fatalf("selection after the scroll = %q, want abc", got)
+	}
+	tm.Screen().ClearSelection()
+	tm.Write([]byte("\x1b[Hxyz\x1b[H"))
+	sb := tm.Screen().ScrollbackLen()
+	tm.Screen().SetSelection(tpos(sb, 0), tpos(sb, 2))
+	if tm.Selection() != "xyz" {
+		t.Fatalf("selection = %q, want xyz", tm.Selection())
 	}
 	s.got = nil
-	tm.selA, tm.selB, tm.hasSel = tpos(2, 0), tpos(2, 3), true
-	tm.Write([]byte("\n"))
-	if len(s.got) != 1 || s.got[0] != (Rect{}) {
-		t.Fatalf("with a selection: got %v, want the whole widget", s.got)
+	tm.Write([]byte("Q"))
+	if tm.Selection() != "" {
+		t.Fatalf("selection %q survived a change inside it", tm.Selection())
 	}
+	if len(s.got) == 0 {
+		t.Fatal("the cleared highlight was not reported")
+	}
+}
+
+// Lines evicted from the history renumber every position: a selection then
+// is reported with the whole widget.
+func TestTerminalEvictionWithASelectionDamagesAll(t *testing.T) {
+	tm := NewTerminal(8, 4, 1)
+	tm.SetPadding(0)
+	tm.SetCellSize(8, 12)
+	tm.SetBounds(Rect{X: 7, Y: 5, W: 64, H: 48})
+	s := &recSink{}
+	tm.SetDamageSink(s)
+	tm.Write([]byte("1\r\n2\r\n3\r\n4\r\n5\r\n6"))
+	tm.Screen().SetSelection(tm.Screen().ViewPos(3, 0), tm.Screen().ViewPos(3, 0))
+	s.got = nil
+	tm.Write([]byte("\r\n7"))
+	expectRects(t, s, Rect{})
 }

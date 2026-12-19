@@ -32,6 +32,10 @@
 // Limitations: every rune occupies one cell (no East Asian wide cells),
 // combining marks and format characters are dropped, there is no alternate
 // screen and no reflow on resize.
+//
+// Deprecated: use github.com/go-widgets/vt, which has wide cells, an alternate
+// screen, damage tracking, an owned selection and reflow. [toolkit.Terminal]
+// no longer uses this package; it is kept so existing importers still build.
 package vt
 
 import (

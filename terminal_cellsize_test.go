@@ -28,14 +28,14 @@ func TestTerminalSetCellSizeRefitsAndFiresOnResize(t *testing.T) {
 		t.Fatal("cell size resolved before SetBounds")
 	}
 	term.SetBounds(Rect{W: 320, H: 160})
-	if c, r := term.Screen().Size(); c != 20 || r != 10 {
+	if c, r := termSize(term); c != 20 || r != 10 {
 		t.Fatalf("Size = %d,%d, want 20,10", c, r)
 	}
 	if term.CellWidth() != 16 || term.CellHeight() != 16 {
 		t.Fatalf("cell = %dx%d", term.CellWidth(), term.CellHeight())
 	}
 	term.SetCellSize(8, 20) // after bounds: refits at once
-	if c, r := term.Screen().Size(); c != 40 || r != 8 {
+	if c, r := termSize(term); c != 40 || r != 8 {
 		t.Fatalf("Size = %d,%d, want 40,8", c, r)
 	}
 	term.SetCellSize(8, 20) // unchanged: no event
@@ -58,7 +58,7 @@ func TestTerminalSetCellSizeOneAxisKeepsFontOnTheOther(t *testing.T) {
 	if term.CellWidth() != 7 || term.CellHeight() != 10 {
 		t.Fatalf("cell = %dx%d, want 7x10", term.CellWidth(), term.CellHeight())
 	}
-	if c, r := term.Screen().Size(); c != 20 || r != 13 {
+	if c, r := termSize(term); c != 20 || r != 13 {
 		t.Fatalf("Size = %d,%d, want 20,13", c, r)
 	}
 }
@@ -73,12 +73,12 @@ func TestTerminalSetFontRefitsAndFiresOnResize(t *testing.T) {
 	if got := term.SetFont(metricFont{adv: 5, h: 20}); got != &term.Base {
 		t.Error("SetFont does not return the Base")
 	}
-	if c, r := term.Screen().Size(); c != 20 || r != 5 {
+	if c, r := termSize(term); c != 20 || r != 5 {
 		t.Fatalf("Size = %d,%d, want 20,5", c, r)
 	}
 	term.SetCellSize(10, 10) // pinned: a font change no longer moves the grid
 	term.SetFont(metricFont{adv: 3, h: 3})
-	if c, r := term.Screen().Size(); c != 10 || r != 10 {
+	if c, r := termSize(term); c != 10 || r != 10 {
 		t.Fatalf("pinned Size = %d,%d, want 10,10", c, r)
 	}
 	term.SetFont(nil) // back to the global font

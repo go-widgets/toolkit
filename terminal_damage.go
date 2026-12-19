@@ -4,61 +4,65 @@
 
 package toolkit
 
-import "github.com/go-widgets/toolkit/vt"
+import "github.com/go-widgets/vt"
 
-// Terminal damage (#672). A Terminal reports what it paints that changed, as
-// [TerminalView] does, but its model ([vt.Screen]) keeps no per-row dirty
-// state, so a Write compares the cells on display before and after it:
+// Terminal damage (#672, #688, #562). A Terminal reports what it paints that
+// changed, as [TerminalView] does. Its model ([vt.Term]) keeps the damage of
+// what a Write touched (Damage, DirtyRows, DirtySpan), so a Write reads it
+// instead of comparing the cells on display before and after:
 //
-//   - changed cells: one rectangle per changed row, spanning its first to its
-//     last changed column (the cursor's old and new cell included);
-//   - every row changed (a scroll), a different grid size, a scrollback shift
-//     under a selection: the whole widget;
-//   - a selection move: the cells whose highlight flipped, per row;
+//   - written cells: one rectangle per changed row, spanning its first to its
+//     last written column, a wide character's two cells and the cursor's old
+//     and new cell included;
+//   - Full damage from the model (a scroll of the whole screen, a resize, a
+//     reset, a screen switch, any change while the view is scrolled back
+//     into the history), or every row damaged: the whole widget;
+//   - a selection the output cleared or moved: the cells whose highlight
+//     flipped, per row, in the same rectangle as the row's written cells;
+//   - a selection move by the user: the cells whose highlight flipped, per row;
 //   - scrolling the view, focus, a resize, a font or cell-size change: the
 //     whole widget.
 //
-// Rectangles are in the terminal's own coordinates, clipped to its bounds. The
-// comparison costs one pass over the grid per Write and runs only while the
+// The model reports the cells a write touched, not the ones whose value
+// changed: rewriting a cell with its own value damages it. Rectangles are in
+// the terminal's own coordinates, clipped to its bounds. Reading the damage
+// costs one pass over the damaged rows per Write and runs only while the
 // terminal is hosted; unhosted, it costs nothing.
 
-// termSnap is the cells a Terminal shows at one moment, with what else decides
-// how they are painted.
-type termSnap struct {
-	cols, rows int
-	cells      []vt.Cell
-	sb, off    int
-	cx, cy     int
-	cur        bool // the cursor is drawn
+// termCursor is the cursor as it was drawn at one moment: the first column of
+// the cell it covers and how many columns that is (2 over a wide character).
+type termCursor struct {
+	x, y, w int
+	shown   bool
 }
 
-// capture copies what the terminal currently shows into dst.
-func (t *Terminal) capture(dst *termSnap) {
+// cursorState reads the cursor as Draw paints it.
+func (t *Terminal) cursorState() termCursor {
 	s := t.Screen()
-	dst.cols, dst.rows = s.Size()
-	dst.sb, dst.off = s.ScrollbackLen(), t.ScrollOffset().Get()
-	var vis bool
-	dst.cx, dst.cy, vis = s.Cursor()
-	dst.cur = vis && dst.off == 0
-	dst.cells = dst.cells[:0]
-	first := dst.sb - dst.off
-	for row := 0; row < dst.rows; row++ {
-		line := s.Line(first + row)
-		if len(line) > dst.cols {
-			line = line[:dst.cols]
-		}
-		dst.cells = append(dst.cells, line...)
-		for pad := dst.cols - len(line); pad > 0; pad-- {
-			dst.cells = append(dst.cells, vt.Cell{})
-		}
+	x, y, vis := s.Cursor()
+	c := termCursor{x: x, y: y, w: 1, shown: vis && s.ViewOffset() == 0}
+	switch s.Cell(y, x).Wide {
+	case 2:
+		c.x, c.w = x-1, 2
+	case 1:
+		c.w = 2
 	}
+	return c
 }
 
-// markBand damages columns lo..hi of one visible row.
+// markBand damages columns lo..hi of one visible row, widened to hold the
+// wide characters the band cuts in two.
 func (t *Terminal) markBand(row, lo, hi int) {
 	if t.cellW <= 0 || t.cellH <= 0 {
 		t.MarkDirty()
 		return
+	}
+	s := t.Screen()
+	if s.ViewCell(row, lo).Wide == 2 {
+		lo--
+	}
+	if s.ViewCell(row, hi).Wide == 1 {
+		hi++
 	}
 	b := t.Bounds()
 	r := Rect{X: t.padDev + lo*t.cellW, Y: t.padDev + row*t.cellH, W: (hi - lo + 1) * t.cellW, H: t.cellH}
@@ -69,39 +73,45 @@ func (t *Terminal) markBand(row, lo, hi int) {
 	t.MarkDirtyRect(r)
 }
 
-// markWritten reports what a Write changed, given t.snap taken before it.
-func (t *Terminal) markWritten() {
-	a, b := &t.snap, &t.snapNext
-	t.capture(b)
-	if a.cols != b.cols || a.rows != b.rows || t.cellW <= 0 || t.cellH <= 0 ||
-		(t.hasSel && (a.sb != b.sb || a.off != b.off)) {
+// markWritten reports what a Write changed, given the cursor, the selection and
+// the eviction count taken before it (with the model's damage cleared).
+func (t *Terminal) markWritten(cur0 termCursor, sel0 termSel, ev0 uint64) {
+	s := t.Screen()
+	cols, rows := s.Cols(), s.Rows()
+	if t.cellW <= 0 || t.cellH <= 0 || s.Damage() == vt.DamageFull ||
+		(sel0.has && ev0 != s.Evicted()) { // the lines a selection holds were renumbered
 		t.MarkDirty()
 		return
 	}
-	if cap(t.dmgLo) < b.rows {
-		t.dmgLo, t.dmgHi = make([]int, b.rows), make([]int, b.rows)
+	if cap(t.dmgLo) < rows {
+		t.dmgLo, t.dmgHi = make([]int, rows), make([]int, rows)
 	}
-	lo, hi := t.dmgLo[:b.rows], t.dmgHi[:b.rows]
+	lo, hi := t.dmgLo[:rows], t.dmgHi[:rows]
 	for row := range lo {
-		lo[row], hi[row] = b.cols, -1
-		x, y := a.cells[row*a.cols:(row+1)*a.cols], b.cells[row*b.cols:(row+1)*b.cols]
-		for col := range x {
-			if x[col] != y[col] {
-				lo[row], hi[row] = min(lo[row], col), col
+		lo[row], hi[row] = cols, -1
+	}
+	t.dmgRows = s.DirtyRows(t.dmgRows)
+	for _, row := range t.dmgRows {
+		x0, x1 := s.DirtySpan(row)
+		lo[row], hi[row] = x0, x1-1
+	}
+	cell := func(c termCursor) {
+		lo[c.y], hi[c.y] = min(lo[c.y], c.x), max(hi[c.y], c.x+c.w-1)
+	}
+	if cur1 := t.cursorState(); cur0 != cur1 {
+		if cur0.shown {
+			cell(cur0)
+		}
+		if cur1.shown {
+			cell(cur1)
+		}
+	}
+	if sel1 := t.selState(); sel0 != sel1 {
+		first := s.ViewPos(0, 0).Line
+		for row := range lo {
+			if l, h, ok := selDelta(sel0, sel1, first+row, cols); ok {
+				lo[row], hi[row] = min(lo[row], l), max(hi[row], h)
 			}
-		}
-	}
-	cell := func(cx, cy int) {
-		if cx >= 0 && cx < b.cols && cy >= 0 && cy < b.rows {
-			lo[cy], hi[cy] = min(lo[cy], cx), max(hi[cy], cx)
-		}
-	}
-	if a.cur != b.cur || a.cx != b.cx || a.cy != b.cy {
-		if a.cur {
-			cell(a.cx, a.cy)
-		}
-		if b.cur {
-			cell(b.cx, b.cy)
 		}
 	}
 	changed := 0
@@ -110,7 +120,7 @@ func (t *Terminal) markWritten() {
 			changed++
 		}
 	}
-	if changed == b.rows {
+	if changed == rows {
 		t.MarkDirty() // a scroll moves every row
 		return
 	}
@@ -127,33 +137,45 @@ type termSel struct {
 	a, b vt.Pos
 }
 
+// selState is the model's selection, which owns it.
 func (t *Terminal) selState() termSel {
-	if !t.hasSel {
+	a, b, ok := t.Screen().Selection()
+	if !ok {
 		return termSel{}
 	}
-	return termSel{has: true, a: t.selA, b: t.selB}
+	return termSel{has: true, a: a, b: b}
 }
 
-// cols is the selection's column span on one line of a grid cols wide.
+// cols is the selection's column span on one line of a grid cols wide (the
+// model gives it first to last).
 func (s termSel) cols(line, cols int) (lo, hi int, ok bool) {
-	if !s.has {
-		return 0, 0, false
-	}
-	a, b := s.a, s.b
-	if b.Before(a) {
-		a, b = b, a
-	}
-	if line < a.Line || line > b.Line {
+	if !s.has || line < s.a.Line || line > s.b.Line {
 		return 0, 0, false
 	}
 	lo, hi = 0, cols-1
-	if line == a.Line {
-		lo = max(a.Col, 0)
+	if line == s.a.Line {
+		lo = max(s.a.Col, 0)
 	}
-	if line == b.Line {
-		hi = min(b.Col, cols-1)
+	if line == s.b.Line {
+		hi = min(s.b.Col, cols-1)
 	}
 	return lo, hi, lo <= hi
+}
+
+// selDelta is the columns of one line whose highlight differs between two
+// selections.
+func selDelta(old, cur termSel, line, cols int) (lo, hi int, ok bool) {
+	lo0, hi0, ok0 := old.cols(line, cols)
+	lo1, hi1, ok1 := cur.cols(line, cols)
+	switch {
+	case !ok0 && !ok1, ok0 && ok1 && lo0 == lo1 && hi0 == hi1:
+		return 0, 0, false
+	case !ok0:
+		return lo1, hi1, true
+	case !ok1:
+		return lo0, hi0, true
+	}
+	return min(lo0, lo1), max(hi0, hi1), true
 }
 
 // markSelection damages the cells whose highlight differs from old, the
@@ -161,19 +183,11 @@ func (s termSel) cols(line, cols int) (lo, hi int, ok bool) {
 func (t *Terminal) markSelection(old termSel) {
 	cur := t.selState()
 	s := t.Screen()
-	cols, rows := s.Size()
-	first := s.ScrollbackLen() - t.ScrollOffset().Get()
+	cols, rows := s.Cols(), s.Rows()
+	first := s.ViewPos(0, 0).Line
 	for row := 0; row < rows; row++ {
-		lo0, hi0, ok0 := old.cols(first+row, cols)
-		lo1, hi1, ok1 := cur.cols(first+row, cols)
-		switch {
-		case !ok0 && !ok1, ok0 && ok1 && lo0 == lo1 && hi0 == hi1:
-		case !ok0:
-			t.markBand(row, lo1, hi1)
-		case !ok1:
-			t.markBand(row, lo0, hi0)
-		default:
-			t.markBand(row, min(lo0, lo1), max(hi0, hi1))
+		if lo, hi, ok := selDelta(old, cur, first+row, cols); ok {
+			t.markBand(row, lo, hi)
 		}
 	}
 }
