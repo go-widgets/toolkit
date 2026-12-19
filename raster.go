@@ -180,8 +180,10 @@ func dimInk(theme *Theme) RGBA {
 }
 
 // blitImage puts a block of RGBA pixels on the surface: src is srcW*srcH
-// pixels, sampled nearest-neighbour into dst and restricted to clip (pass dst
-// for "no restriction beyond the destination itself").
+// pixels, scaled into dst and restricted to clip (pass dst for "no restriction
+// beyond the destination itself"). An axis shown smaller than the source is
+// AVERAGED (painter v0.22.0 and later; the fallback below does the same); an
+// axis enlarged or at 1:1 takes one source pixel per destination pixel.
 //
 // Widgets showing an image used to spell this out one pixel at a time — Image,
 // Thumbnail, Wallpaper and Browser each carried their own copy of the same two
@@ -190,8 +192,10 @@ func dimInk(theme *Theme) RGBA {
 // 1000x700 window (painter v0.5.0).
 //
 // The capability is an optimisation, never a requirement: a back-end without it
-// gets exactly the loop the widgets used to write, so output is identical
-// either way. That equivalence is what TestBlitImageMatchesThePerPixelLoop
+// gets the same picture, through the loop the widgets used to write where
+// nothing is reduced and through blitReduced where something is, so output is
+// identical either way (for a translucent reduced source, within the bound
+// blitReduced states). That equivalence is what TestBlitImageMatchesThePerPixelLoop
 // asserts byte for byte.
 func blitImage(p painter.Painter, dst, clip Rect, src []byte, srcW, srcH int) {
 	if srcW <= 0 || srcH <= 0 || dst.W <= 0 || dst.H <= 0 || len(src) < srcW*srcH*4 {
@@ -214,6 +218,10 @@ func blitImage(p painter.Painter, dst, clip Rect, src []byte, srcW, srcH int) {
 			return
 		}
 	}
+	if dst.W < srcW || dst.H < srcH {
+		blitReduced(p, dst, clip, src, srcW, srcH)
+		return
+	}
 	for dy := 0; dy < dst.H; dy++ {
 		y := dst.Y + dy
 		if y < clip.Y || y >= clip.Y+clip.H {
@@ -227,6 +235,68 @@ func blitImage(p painter.Painter, dst, clip Rect, src []byte, srcW, srcH int) {
 			}
 			o := (sy*srcW + dx*srcW/dst.W) * 4
 			putPixel(p, x, y, RGBA{R: src[o], G: src[o+1], B: src[o+2], A: src[o+3]})
+		}
+	}
+}
+
+// blitReduced is the fallback for a picture shown smaller than it is on at
+// least one axis. painter's DrawImage averages the source under every
+// destination pixel on such an axis (premultiplied, fractional edges, rounded
+// half up) and keeps one sample per pixel on an enlarged or 1:1 axis; this
+// reaches the very same code by rendering the visible part of the destination
+// into a scratch PixelPainter, then handing the pixels to p one by one. Writing
+// a second box filter here would be a second thing to keep equal to the first.
+//
+// Only the part of dst inside clip and inside the surface is rendered, so the
+// scratch is never larger than what is visible. An opaque source gives the
+// primitive's bytes exactly. A translucent pixel comes back from the scratch
+// premultiplied (the scratch starts empty, so blending over it multiplies the
+// colour by the alpha); it is divided out again, and the quotient is rounded,
+// which can move a composited channel by at most 2 from what the primitive
+// writes. A pixel whose averaged alpha rounds to 0 is not drawn, as there.
+func blitReduced(p painter.Painter, dst, clip Rect, src []byte, srcW, srcH int) {
+	sw, sh := p.Size()
+	x0, y0 := max(dst.X, clip.X, 0), max(dst.Y, clip.Y, 0)
+	x1 := min(dst.X+dst.W, clip.X+clip.W, sw)
+	y1 := min(dst.Y+dst.H, clip.Y+clip.H, sh)
+	if x1 <= x0 || y1 <= y0 {
+		return
+	}
+	w, h := x1-x0, y1-y0
+	scratch := &painter.PixelPainter{Buf: make([]byte, w*h*4), Width: w, Height: h}
+	scratch.DrawImage(Rect{X: dst.X - x0, Y: dst.Y - y0, W: dst.W, H: dst.H}, src, srcW, srcH)
+	for y := 0; y < h; y++ {
+		for x := 0; x < w; x++ {
+			o := (y*w + x) * 4
+			a := int(scratch.Buf[o+3])
+			if a == 0 {
+				continue
+			}
+			c := RGBA{R: scratch.Buf[o], G: scratch.Buf[o+1], B: scratch.Buf[o+2], A: uint8(a)}
+			if a != 0xFF {
+				c.R, c.G, c.B = unPremul(c.R, a), unPremul(c.G, a), unPremul(c.B, a)
+			}
+			putPixel(p, x0+x, y0+y, c)
+		}
+	}
+}
+
+// unPremul divides a premultiplied channel by its alpha, rounded half up and
+// capped at 255 (rounding in the premultiplied value can push it past).
+func unPremul(v uint8, a int) uint8 {
+	return uint8(min(255, (int(v)*255+a/2)/a))
+}
+
+// sampleNearest fills buf, dstW*dstH pixels, with one source pixel per
+// destination pixel: the pixel at the same fractional position, the rule the
+// widgets always used.
+func sampleNearest(buf []byte, dstW, dstH int, src []byte, srcW, srcH int) {
+	for y := 0; y < dstH; y++ {
+		row := (y * srcH / dstH) * srcW
+		for x := 0; x < dstW; x++ {
+			s := (row + x*srcW/dstW) * 4
+			d := (y*dstW + x) * 4
+			copy(buf[d:d+4], src[s:s+4])
 		}
 	}
 }

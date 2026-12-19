@@ -5,6 +5,7 @@
 package toolkit
 
 import (
+	"math"
 	"testing"
 
 	"github.com/go-widgets/painter"
@@ -313,6 +314,72 @@ func refTile(p painter.Painter, r Rect, pix []byte, iw, ih int) {
 	}
 }
 
+// axisSpan is the part of the source one destination index covers on one axis,
+// as real numbers [lo, hi): a fraction of the source where the axis is shown
+// smaller than it is, the one pixel nearest takes where it is enlarged or 1:1.
+func axisSpan(d, dstN, srcN int) (lo, hi float64) {
+	if dstN < srcN {
+		return float64(d) * float64(srcN) / float64(dstN), float64(d+1) * float64(srcN) / float64(dstN)
+	}
+	i := d * srcN / dstN
+	return float64(i), float64(i + 1)
+}
+
+// areaOracle is the picture DrawImage is documented to give, in float64 and
+// written from that description alone: the straight-colour mean of the source
+// under destination pixel (x, y), weighted by coverage AND by alpha
+// (premultiplied), and the mean alpha. A pixel with no alpha at all has no
+// colour; its channels are reported as 0.
+func areaOracle(src []byte, sw, sh, dw, dh, x, y int) (c [4]float64) {
+	x0, x1 := axisSpan(x, dw, sw)
+	y0, y1 := axisSpan(y, dh, sh)
+	var wa, area float64
+	var rgb [3]float64
+	for j := int(y0); float64(j) < y1; j++ {
+		wy := min(y1, float64(j+1)) - max(y0, float64(j))
+		for i := int(x0); float64(i) < x1; i++ {
+			w := wy * (min(x1, float64(i+1)) - max(x0, float64(i)))
+			o := (j*sw + i) * 4
+			a := float64(src[o+3])
+			for k := 0; k < 3; k++ {
+				rgb[k] += w * a * float64(src[o+k])
+			}
+			wa += w * a
+			area += w
+		}
+	}
+	if wa > 0 {
+		for k := 0; k < 3; k++ {
+			c[k] = rgb[k] / wa
+		}
+	}
+	c[3] = wa / area
+	return c
+}
+
+// areaBound is how far a byte may sit from the real-number mean: the primitive
+// does exact integer arithmetic and rounds once, half up.
+const areaBound = 0.5 + 1e-9
+
+// compareToAreaOracle checks, over a background the picture does not cover
+// (the wallpaper's own), every pixel of got the scaled picture dst reaches
+// inside r against the oracle. The source must be opaque, so a pixel IS the mean.
+func compareToAreaOracle(t *testing.T, got *painter.PixelPainter, r, dst Rect, src []byte, sw, sh int) {
+	t.Helper()
+	for y := r.Y; y < r.Y+r.H; y++ {
+		for x := r.X; x < r.X+r.W; x++ {
+			c := areaOracle(src, sw, sh, dst.W, dst.H, x-dst.X, y-dst.Y)
+			o := (y*got.Width + x) * 4
+			for k := 0; k < 3; k++ {
+				if d := math.Abs(float64(got.Buf[o+k]) - c[k]); d > areaBound {
+					t.Fatalf("pixel %d,%d channel %d: got %d, mean %.4f (off by %.4f, bound %.1f)",
+						x, y, k, got.Buf[o+k], c[k], d, 0.5)
+				}
+			}
+		}
+	}
+}
+
 func TestWallpaperPaintsWhatItPaintedBeforeTheMigration(t *testing.T) {
 	// Sizes chosen so the image divides the bounds evenly in one case and not
 	// at all in the others: rounding is where a rewritten loop drifts.
@@ -341,6 +408,22 @@ func TestWallpaperPaintsWhatItPaintedBeforeTheMigration(t *testing.T) {
 				w := NewWallpaper(src, g.iw, g.ih, m.mode)
 				w.SetBounds(r)
 				w.Draw(got, theme)
+
+				// Cover scales the image to the bounds; where that REDUCES an
+				// axis the picture is the area mean, not a sample, so it is
+				// checked against the mean in float64 instead of a reference
+				// that never averaged.
+				if m.mode == WallpaperFill {
+					sw, sh := r.W, g.ih*r.W/g.iw
+					if sh < r.H {
+						sh, sw = r.H, g.iw*r.H/g.ih
+					}
+					if sw < g.iw || sh < g.ih {
+						dst := Rect{X: r.X + (r.W-sw)/2, Y: r.Y + (r.H-sh)/2, W: sw, H: sh}
+						compareToAreaOracle(t, got, r, dst, src, g.iw, g.ih)
+						return
+					}
+				}
 
 				// The reference covers the image only; the fallback beneath it
 				// is untouched code, so it is painted the same way first.
@@ -394,6 +477,49 @@ func drawn(t *Thumbnail, w, h int) *painter.PixelPainter {
 	s := surface(w, h)
 	t.Draw(s, DefaultDark())
 	return s
+}
+
+// Area=false is NEAREST sampling: one source pixel per destination pixel, the
+// pixel the widget always took, on a back-end that averages a reduced axis and
+// on one that cannot blit. The source is a checkerboard, which an average would
+// turn grey, and the tile is drawn twice with the pixels rewritten in place in
+// between: nearest keeps no cache, so the second frame must show them.
+func TestThumbnailNearestIsRealNearestSampling(t *testing.T) {
+	const iw, ih, bw, bh = 32, 24, 10, 7
+	src := make([]byte, iw*ih*4)
+	for i := 0; i < iw*ih; i++ {
+		v := byte(0)
+		if (i%iw+i/iw)%2 == 0 {
+			v = 255
+		}
+		src[i*4], src[i*4+1], src[i*4+2], src[i*4+3] = v, v, v, 255
+	}
+	th := NewThumbnail(src, iw, ih)
+	th.SetBounds(Rect{X: 0, Y: 0, W: bw, H: bh})
+	dst := FitBounds(iw, ih, Rect{X: 0, Y: 0, W: bw, H: bh})
+
+	check := func(what string, p painter.Painter, s *painter.PixelPainter) {
+		t.Helper()
+		th.Draw(p, DefaultDark())
+		for dy := 1; dy < dst.H-1; dy++ { // inside the 1-px frame
+			for dx := 1; dx < dst.W-1; dx++ {
+				want := samplePixel(src, iw, dx*iw/dst.W, dy*ih/dst.H)
+				got := samplePixel(s.Buf, s.Width, dst.X+dx, dst.Y+dy)
+				if got != want {
+					t.Fatalf("%s: pixel %d,%d is %v, nearest takes %v", what, dx, dy, got, want)
+				}
+			}
+		}
+	}
+	a := surface(bw, bh)
+	check("primitive", a, a)
+	b := surface(bw, bh)
+	check("per-pixel", &noImage{basePainter{p: b}}, b)
+
+	for i := 0; i < len(src); i += 4 {
+		src[i], src[i+1], src[i+2] = 255-src[i], 255-src[i+1], 255-src[i+2]
+	}
+	check("after an in-place rewrite", a, a)
 }
 
 // The scaled image depends only on the source and the target size, so it is
