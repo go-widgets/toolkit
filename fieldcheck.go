@@ -31,10 +31,12 @@ type entryFields struct {
 // call MarkDirty.
 func (e *Entry) CheckFields() {
 	cur := entryFields{e.Placeholder, e.Mask, e.ring(), true}
-	prev := e.seen
-	e.seen = cur
-	if prev.known && prev != cur {
-		e.MarkDirty()
+	if e.seen != cur { // compare first: an idle frame writes nothing
+		first := !e.seen.known
+		e.seen = cur
+		if !first {
+			e.MarkDirty()
+		}
 	}
 }
 
@@ -63,7 +65,8 @@ type listFields struct {
 //
 // Limits: a slice is compared by length and first-element address, so
 // `l.Items[i] = "x"` (an element written in place) is NOT seen, nor is a change
-// inside a section's Items; ItemRenderer is compared only against nil, so
+// inside a section's Items, nor `l.Items = append(l.Items[:0], ...)` at the same
+// length (same backing array); ItemRenderer is compared only against nil, so
 // replacing one renderer by another is NOT seen. Call MarkDirty after those.
 // Base.Font is not compared.
 func (l *ListBox) CheckFields() {
@@ -78,17 +81,20 @@ func (l *ListBox) CheckFields() {
 	if len(l.Sections) > 0 {
 		cur.sections = &l.Sections[0]
 	}
-	prev := l.seen
-	l.seen = cur
-	if prev.known && prev != cur {
-		l.MarkDirty()
+	if l.seen != cur { // compare first: an idle frame writes nothing
+		first := !l.seen.known
+		l.seen = cur
+		if !first {
+			l.MarkDirty()
+		}
 	}
 }
 
 var _ FieldChecker = (*ListBox)(nil)
 
 // noteItems records the current Items as already reported, for the code that
-// replaces Items itself and reports its own (smaller) damage.
+// replaces Items itself and reports its own damage (a whole-widget MarkDirty),
+// so that CheckFields does not report it a second time.
 func (l *ListBox) noteItems() {
 	l.seen.nItems = len(l.Items)
 	l.seen.items = nil

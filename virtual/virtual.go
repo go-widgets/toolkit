@@ -268,6 +268,7 @@ type VirtualList[T any] struct {
 	subscribed *mvvm.ObservableList[T]
 	rowCache   map[string]cachedRow
 	cacheHit   map[string]bool
+	tileBG     toolkit.RGBA  // CacheBackground the cached tiles were filled with
 	seen       listFields[T] // public fields at the last CheckFields (fieldcheck.go)
 }
 

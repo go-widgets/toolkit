@@ -5,6 +5,7 @@
 package scenetest_test
 
 import (
+	"bytes"
 	"testing"
 
 	"github.com/go-widgets/mvvm"
@@ -15,21 +16,48 @@ import (
 	"github.com/go-widgets/toolkit/virtual"
 )
 
+type virtualInt = virtual.VirtualList[int]
+
+// frameOf draws root once, on a cleared buffer, with nothing cached by the caller.
+func frameOf(root toolkit.Widget, w, h int) []byte {
+	th := toolkit.DefaultLight()
+	full := scene.Rect{X: 0, Y: 0, W: w, H: h}
+	root.SetBounds(full)
+	buf := make([]byte, 4*w*h)
+	p := painter.NewPixelPainter(buf, w, h)
+	p.FillRect(full, th.Background)
+	root.Draw(p, th)
+	return buf
+}
+
 // assignedField runs the oracle over: nothing, an assignment that leaves the
 // field as it is, the real assignment, nothing, the same value again. The
 // incremental frame must equal a full repaint at every step (so the assignment
 // was painted), and only the real assignment may produce damage.
-func assignedField(t *testing.T, root toolkit.Widget, w, h int, same, change func()) {
+//
+// The oracle redraws the SAME widget, so a cache that outlives the assignment
+// answers both sides alike and cannot be seen. A second widget is therefore
+// built from scratch (cold caches), given the assigned value, and must draw the
+// same frame as the widget that went through the whole script.
+func assignedField[W toolkit.Widget](t *testing.T, mk func() W, host func(W) toolkit.Widget, w, h int, same, change func(W)) {
 	t.Helper()
-	quiet := scenetest.SelfReportOracle(t, root, w, h, nil, []func(){func() {}, same, change, func() {}, same})
+	x := mk()
+	root := host(x)
+	quiet := scenetest.SelfReportOracle(t, root, w, h, nil, []func(){func() {}, func() { same(x) }, func() { change(x) }, func() {}, func() { same(x) }})
 	if quiet != 4 {
 		t.Errorf("%d of 5 steps were quiet, want 4: the assignment must report, the others must not", quiet)
+	}
+	y := mk()
+	change(y)
+	if !bytes.Equal(frameOf(root, w, h), frameOf(host(y), w, h)) {
+		t.Error("the widget that went through the script draws another frame than a new widget holding the same value")
 	}
 }
 
 // keep returns an assignment that stores the field's current value back.
-func keep[T any](p *T) func() {
-	return func() {
+func keep[W, T any](field func(W) *T) func(W) {
+	return func(x W) {
+		p := field(x)
 		v := *p
 		*p = v
 	}
@@ -41,24 +69,31 @@ func entryIn(e *toolkit.Entry) toolkit.Widget {
 }
 
 func TestEntryFieldAssignmentReportsDamage(t *testing.T) {
+	entry := func(text string, mod func(*toolkit.Entry)) func() *toolkit.Entry {
+		return func() *toolkit.Entry {
+			e := toolkit.NewEntry(text)
+			mod(e)
+			return e
+		}
+	}
+	none := func(*toolkit.Entry) {}
+	focused := func(e *toolkit.Entry) { e.SetFocused(true) }
+	ringed := func(e *toolkit.Entry) { e.SetFocused(true); e.FocusRingRadius = 8 }
 	t.Run("Placeholder", func(t *testing.T) {
-		e := toolkit.NewEntry("")
-		assignedField(t, entryIn(e), 100, 50, keep(&e.Placeholder), func() { e.Placeholder = "hint" })
+		assignedField(t, entry("", none), entryIn, 100, 50,
+			keep(func(e *toolkit.Entry) *string { return &e.Placeholder }), func(e *toolkit.Entry) { e.Placeholder = "hint" })
 	})
 	t.Run("Mask", func(t *testing.T) {
-		e := toolkit.NewEntry("abc")
-		assignedField(t, entryIn(e), 100, 50, keep(&e.Mask), func() { e.Mask = '*' })
+		assignedField(t, entry("abc", none), entryIn, 100, 50,
+			keep(func(e *toolkit.Entry) *rune { return &e.Mask }), func(e *toolkit.Entry) { e.Mask = '*' })
 	})
 	t.Run("FocusRingRadius", func(t *testing.T) {
-		e := toolkit.NewEntry("abc")
-		e.SetFocused(true)
-		assignedField(t, entryIn(e), 100, 50, keep(&e.FocusRingRadius), func() { e.FocusRingRadius = 8 })
+		assignedField(t, entry("abc", focused), entryIn, 100, 50,
+			keep(func(e *toolkit.Entry) *int { return &e.FocusRingRadius }), func(e *toolkit.Entry) { e.FocusRingRadius = 8 })
 	})
 	t.Run("FocusRingWidth", func(t *testing.T) {
-		e := toolkit.NewEntry("abc")
-		e.SetFocused(true)
-		e.FocusRingRadius = 8
-		assignedField(t, entryIn(e), 100, 50, keep(&e.FocusRingWidth), func() { e.FocusRingWidth = 4 })
+		assignedField(t, entry("abc", ringed), entryIn, 100, 50,
+			keep(func(e *toolkit.Entry) *int { return &e.FocusRingWidth }), func(e *toolkit.Entry) { e.FocusRingWidth = 4 })
 	})
 }
 
@@ -68,58 +103,67 @@ func listIn(l *toolkit.ListBox) toolkit.Widget {
 }
 
 func TestListBoxFieldAssignmentReportsDamage(t *testing.T) {
-	items := func() []string { return []string{"one", "two", "three", "four"} }
+	list := func(mod func(*toolkit.ListBox)) func() *toolkit.ListBox {
+		return func() *toolkit.ListBox {
+			l := toolkit.NewListBox([]string{"one", "two", "three", "four"})
+			mod(l)
+			return l
+		}
+	}
+	none := func(*toolkit.ListBox) {}
+	run := func(t *testing.T, mk func() *toolkit.ListBox, same, change func(*toolkit.ListBox)) {
+		t.Helper()
+		assignedField(t, mk, listIn, 100, 80, same, change)
+	}
+	items := func(l *toolkit.ListBox) *[]string { return &l.Items }
 	t.Run("Items replaced", func(t *testing.T) {
-		l := toolkit.NewListBox(items())
-		assignedField(t, listIn(l), 100, 80, keep(&l.Items), func() { l.Items = []string{"x", "y"} })
+		run(t, list(none), keep(items), func(l *toolkit.ListBox) { l.Items = []string{"x", "y"} })
 	})
 	t.Run("Items appended", func(t *testing.T) {
-		l := toolkit.NewListBox(items())
-		assignedField(t, listIn(l), 100, 80, func() { l.Items = l.Items[:len(l.Items)] }, func() { l.Items = append(l.Items, "five") })
+		run(t, list(none), func(l *toolkit.ListBox) { l.Items = l.Items[:len(l.Items)] },
+			func(l *toolkit.ListBox) { l.Items = append(l.Items, "five") })
 	})
 	t.Run("Items emptied", func(t *testing.T) {
-		l := toolkit.NewListBox(items())
-		assignedField(t, listIn(l), 100, 80, keep(&l.Items), func() { l.Items = nil })
+		run(t, list(none), keep(items), func(l *toolkit.ListBox) { l.Items = nil })
 	})
 	t.Run("Sections", func(t *testing.T) {
-		l := toolkit.NewListBox(items())
-		secs := []toolkit.ListSection{{Title: "A", Items: []string{"a1", "a2"}}}
-		assignedField(t, listIn(l), 100, 80, keep(&l.Sections), func() { l.Sections = secs })
+		run(t, list(none), keep(func(l *toolkit.ListBox) *[]toolkit.ListSection { return &l.Sections }),
+			func(l *toolkit.ListBox) {
+				l.Sections = []toolkit.ListSection{{Title: "A", Items: []string{"a1", "a2"}}}
+			})
 	})
 	t.Run("Sections cleared", func(t *testing.T) {
-		l := toolkit.NewSectionedListBox(toolkit.ListSection{Title: "A", Items: []string{"a1", "a2"}})
-		assignedField(t, listIn(l), 100, 80, keep(&l.Sections), func() { l.Sections = nil })
+		mk := func() *toolkit.ListBox {
+			return toolkit.NewSectionedListBox(toolkit.ListSection{Title: "A", Items: []string{"a1", "a2"}})
+		}
+		run(t, mk, keep(func(l *toolkit.ListBox) *[]toolkit.ListSection { return &l.Sections }),
+			func(l *toolkit.ListBox) { l.Sections = nil })
 	})
 	t.Run("RowHeight", func(t *testing.T) {
-		l := toolkit.NewListBox(items())
-		assignedField(t, listIn(l), 100, 80, keep(&l.RowHeight), func() { l.RowHeight = 30 })
+		run(t, list(none), keep(func(l *toolkit.ListBox) *int { return &l.RowHeight }), func(l *toolkit.ListBox) { l.RowHeight = 30 })
 	})
 	t.Run("MultiSelect", func(t *testing.T) {
-		l := toolkit.NewListBox(items())
-		l.ToggleSelect(1)
-		assignedField(t, listIn(l), 100, 80, keep(&l.MultiSelect), func() { l.MultiSelect = true })
+		run(t, list(func(l *toolkit.ListBox) { l.ToggleSelect(1) }),
+			keep(func(l *toolkit.ListBox) *bool { return &l.MultiSelect }), func(l *toolkit.ListBox) { l.MultiSelect = true })
 	})
 	t.Run("Reorderable", func(t *testing.T) {
-		l := toolkit.NewListBox(items())
-		assignedField(t, listIn(l), 100, 80, keep(&l.Reorderable), func() { l.Reorderable = true })
+		run(t, list(none), keep(func(l *toolkit.ListBox) *bool { return &l.Reorderable }), func(l *toolkit.ListBox) { l.Reorderable = true })
 	})
 	t.Run("ItemRenderer", func(t *testing.T) {
-		l := toolkit.NewListBox(items())
 		r := func(p painter.Painter, _ *toolkit.Theme, rc toolkit.Rect, _ int, _ string, _ bool, _ toolkit.RGBA) {
 			p.FillRect(rc, red)
 		}
-		assignedField(t, listIn(l), 100, 80, keep(&l.ItemRenderer), func() { l.ItemRenderer = r })
+		run(t, list(none), keep(func(l *toolkit.ListBox) *func(painter.Painter, *toolkit.Theme, toolkit.Rect, int, string, bool, toolkit.RGBA) {
+			return &l.ItemRenderer
+		}), func(l *toolkit.ListBox) { l.ItemRenderer = r })
 	})
 	t.Run("FocusRingRadius", func(t *testing.T) {
-		l := toolkit.NewListBox(items())
-		l.SetFocused(true)
-		assignedField(t, listIn(l), 100, 80, keep(&l.FocusRingRadius), func() { l.FocusRingRadius = 8 })
+		run(t, list(func(l *toolkit.ListBox) { l.SetFocused(true) }),
+			keep(func(l *toolkit.ListBox) *int { return &l.FocusRingRadius }), func(l *toolkit.ListBox) { l.FocusRingRadius = 8 })
 	})
 	t.Run("FocusRingWidth", func(t *testing.T) {
-		l := toolkit.NewListBox(items())
-		l.SetFocused(true)
-		l.FocusRingRadius = 8
-		assignedField(t, listIn(l), 100, 80, keep(&l.FocusRingWidth), func() { l.FocusRingWidth = 4 })
+		run(t, list(func(l *toolkit.ListBox) { l.SetFocused(true); l.FocusRingRadius = 8 }),
+			keep(func(l *toolkit.ListBox) *int { return &l.FocusRingWidth }), func(l *toolkit.ListBox) { l.FocusRingWidth = 4 })
 	})
 }
 
@@ -131,38 +175,49 @@ func TestVirtualListFieldAssignmentReportsDamage(t *testing.T) {
 		}
 		return s
 	}
+	type vl = *virtualInt
+	list := func(mod func(vl)) func() vl {
+		return func() vl {
+			l, _ := newVirtualList(seq(30))
+			mod(l)
+			return l
+		}
+	}
+	none := func(vl) {}
+	hostIt := func(l vl) toolkit.Widget { return newBox(Rect{X: 0, Y: 0, W: 100, H: 80}, grey, l) }
+	run := func(t *testing.T, mk func() vl, same, change func(vl)) {
+		t.Helper()
+		assignedField(t, mk, hostIt, 100, 80, same, change)
+	}
+	key := func(i, _ int) string { return string(rune('a' + i)) }
 	t.Run("Model", func(t *testing.T) {
-		l, _ := newVirtualList(seq(30))
 		other := mvvm.NewObservableList(5, 9, 11)
-		assignedField(t, newBox(Rect{X: 0, Y: 0, W: 100, H: 80}, grey, l), 100, 80,
-			keep(&l.Model), func() { l.Model = other })
+		run(t, list(none), keep(func(l vl) **mvvm.ObservableList[int] { return &l.Model }), func(l vl) { l.Model = other })
 	})
 	t.Run("ScrollOffset", func(t *testing.T) {
-		l, _ := newVirtualList(seq(30))
-		assignedField(t, newBox(Rect{X: 0, Y: 0, W: 100, H: 80}, grey, l), 100, 80,
-			keep(&l.ScrollOffset), func() { l.ScrollOffset = 40 })
+		run(t, list(none), keep(func(l vl) *int { return &l.ScrollOffset }), func(l vl) { l.ScrollOffset = 40 })
 	})
 	t.Run("CacheBackground", func(t *testing.T) {
-		l, _ := newVirtualList(seq(30))
-		l.CacheKey = func(i, _ int) string { return string(rune('a' + i)) }
-		assignedField(t, newBox(Rect{X: 0, Y: 0, W: 100, H: 80}, grey, l), 100, 80,
-			keep(&l.CacheBackground), func() { l.CacheBackground = blue })
+		// A row that leaves a margin shows the colour the tiles were filled with.
+		inset := func(l vl) {
+			l.CacheKey = key
+			l.Render = func(p painter.Painter, _ *toolkit.Theme, r toolkit.Rect, _ int, _ int) {
+				p.FillRect(toolkit.Rect{X: r.X + 20, Y: r.Y, W: r.W - 40, H: r.H}, green)
+			}
+		}
+		run(t, list(inset), keep(func(l vl) *toolkit.RGBA { return &l.CacheBackground }), func(l vl) { l.CacheBackground = blue })
 	})
 	t.Run("CacheKey", func(t *testing.T) {
-		l, _ := newVirtualList(seq(30))
-		assignedField(t, newBox(Rect{X: 0, Y: 0, W: 100, H: 80}, grey, l), 100, 80,
-			keep(&l.CacheKey), func() { l.CacheKey = func(i, _ int) string { return string(rune('a' + i)) } })
+		run(t, list(none), keep(func(l vl) *func(int, int) string { return &l.CacheKey }), func(l vl) { l.CacheKey = key })
 	})
 	t.Run("Render", func(t *testing.T) {
-		l, _ := newVirtualList(seq(30))
-		l.Render = nil // only nil <-> set is seen: replacing one func by another is the documented limit
+		// only nil <-> set is seen: replacing one func by another is the documented limit
 		fill := func(p painter.Painter, _ *toolkit.Theme, r toolkit.Rect, _ int, _ int) { p.FillRect(r, green) }
-		assignedField(t, newBox(Rect{X: 0, Y: 0, W: 100, H: 80}, grey, l), 100, 80,
-			keep(&l.Render), func() { l.Render = fill })
+		run(t, list(func(l vl) { l.Render = nil }),
+			keep(func(l vl) *func(painter.Painter, *toolkit.Theme, toolkit.Rect, int, int) { return &l.Render }),
+			func(l vl) { l.Render = fill })
 	})
 }
-
-var _ = virtual.DefaultRowHeight
 
 // A widget that leaves a scene, is changed while away and joins another scene
 // (or the same one again), or is created with its fields already set, is painted
