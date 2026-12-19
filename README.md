@@ -439,6 +439,20 @@ calling `Scene.Invalidate`:
 - **`scene/scenetest.SelfReportOracle`**: a test helper that replays a script of
   model changes without ever calling `Invalidate` and fails when the
   incrementally repainted framebuffer differs from a full `Draw`.
+- **Assigning a public field** of `Entry`, `ListBox` or `virtual.VirtualList`
+  (`entry.Placeholder = "x"`, `list.Items = items`, `RowHeight`, `MultiSelect`,
+  `Model`, `ScrollOffset`, the focus ring...) is noticed too: the optional
+  `toolkit.FieldChecker` interface lets the scene call `CheckFields()` once per
+  frame, before painting, and the widget reports itself when a field differs from
+  the copy it kept at the previous call (the first call after being hosted only
+  records the copy). It allocates nothing when nothing changed. Limits: a slice is
+  compared by length and first-element address, so replacing, growing or
+  emptying it is seen but writing an element in place is not; a func field
+  (`ItemRenderer`, `Render`, `CacheKey`) is compared only against nil, so setting
+  or clearing it is seen but swapping one func for another is not; `Font` and
+  `VirtualList.RowHeight` are not compared (`InvalidateHeights()` reports the
+  latter). `MarkDirty()` is the answer to each. A child of a composite that is
+  not exposed through `Children()` is not polled.
 - **`ListBox`** now reports its own damage: selection, scroll, focus and the
   drag-and-drop indicator repaint without a caller-side `Invalidate`. An arrow
   key, a click or a multi-select edit that does not scroll damages only the rows
