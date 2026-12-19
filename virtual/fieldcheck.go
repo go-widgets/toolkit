@@ -30,8 +30,10 @@ type listFields[T any] struct {
 // compared at all: assigning it changes nothing until the height index is
 // rebuilt, which is InvalidateHeights' job (it reports the damage). Base.Font
 // is not compared either. CardList embeds a VirtualList and inherits this
-// check, but its own drawn fields (Selected, PullRows, FetchingTop/Bottom,
-// TopLabel/BottomLabel) are NOT compared: after assigning one, call MarkDirty.
+// check, but its own drawn fields (Selected, Dimmed, CardRender,
+// FetchingTop/Bottom, TopLabel/BottomLabel) are NOT compared: after assigning
+// one, call MarkDirty. Selection changes made by CardList's own click and key
+// handlers are reported (and drop cached row tiles) without any call.
 func (v *VirtualList[T]) CheckFields() {
 	cur := listFields[T]{
 		model: v.Model, scrollOffset: v.ScrollOffset, cacheBG: v.CacheBackground,

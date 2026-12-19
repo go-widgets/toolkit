@@ -261,12 +261,25 @@ func (c *CardList[T]) OnEvent(ev toolkit.Event) {
 		c.onKey(ev)
 	case toolkit.EventClick:
 		if row := c.rowAtLocal(ev.Y); row >= 0 {
-			c.Selected = row
+			c.setSelected(row)
 			if c.OnSelect != nil {
 				c.OnSelect(row)
 			}
 		}
 	}
+}
+
+// setSelected moves the selection cursor and reports the damage of the move.
+// The ring is drawn inside the row Render, so cached row tiles (CacheKey set)
+// still hold the old ring and are dropped. A move to the row that is already
+// selected changes nothing and reports nothing.
+func (c *CardList[T]) setSelected(row int) {
+	if row == c.Selected {
+		return
+	}
+	c.Selected = row
+	clear(c.VirtualList.rowCache)
+	c.MarkDirty()
 }
 
 // onKey moves the selection cursor (arrows / page / home / end, keeping it in
@@ -281,7 +294,7 @@ func (c *CardList[T]) onKey(ev toolkit.Event) {
 	n := c.VirtualList.modelLen()
 	if ns, ok := selectMove(c.Selected, n, c.pageRows(), ev.Code); ok {
 		old := c.Selected
-		c.Selected = ns
+		c.setSelected(ns)
 		if c.OnSelect != nil {
 			c.OnSelect(ns)
 		}
