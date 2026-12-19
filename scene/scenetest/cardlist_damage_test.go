@@ -71,8 +71,8 @@ func TestCardListSelectionReportsDamage(t *testing.T) {
 	}
 }
 
-// Through a HostRoot the same click owes a repaint of exactly the damaged rows,
-// not nothing (the stale 464 pixels of the review) and not the whole list.
+// Through a HostRoot a click that moves the selection owes a repaint (the list
+// reports its whole bounds), and a click on the selected card owes none.
 func TestCardListClickRepaintsThroughHostRoot(t *testing.T) {
 	const w, h = 100, 180
 	c, _ := cardsIn(false)

@@ -447,7 +447,7 @@ calling `Scene.Invalidate`:
   the copy it kept at the previous call (the very first call a widget ever gets
   only records the copy; it is not repeated when the widget is later moved or
   re-hosted). It allocates nothing when nothing changed, but it is not free: an
-  idle frame costs about 5-6 ns per polled widget (+35 to +45 % on a tree of
+  idle frame costs about 5-6 ns per polled widget (about +28 to +43 % on a tree of
   Entry and ListBox widgets, measured). Limits: a slice is
   compared by length and first-element address, so replacing, growing or
   emptying it is seen but writing an element in place is not, and neither is
