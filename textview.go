@@ -423,8 +423,7 @@ func (t *TextView) clampedPos(line, col int) (int, int) {
 // settleCaret puts the caret on a position that exists in the buffer, giving a
 // buffer without a line (a zero TextView) its first one. CursorLine and CursorCol
 // are the host's to set, so the caret may be anywhere: keys, typing, Paste and the
-// completion popup run this before they read the caret, and before they record an
-// undo step, which would otherwise bring the bad caret back.
+// completion popup run this before they read the caret.
 func (t *TextView) settleCaret() {
 	if len(t.lines) == 0 {
 		t.lines = []string{""}
@@ -458,11 +457,16 @@ type tvSnapshot struct {
 	sel   Selection
 }
 
-// snapshot captures the current buffer + cursor + selection.
+// snapshot captures the current buffer + cursor + selection. It records the caret
+// inside the text: the host may have put it outside, and may call Undo or Redo
+// itself, so no key has settled it.
 func (t *TextView) snapshot() tvSnapshot {
-	cp := make([]string, len(t.lines))
-	copy(cp, t.lines)
-	return tvSnapshot{lines: cp, line: t.CursorLine().Get(), col: t.CursorCol().Get(), sel: t.Selection().Get()}
+	s := tvSnapshot{lines: make([]string, len(t.lines)), sel: t.Selection().Get()}
+	copy(s.lines, t.lines)
+	if len(t.lines) > 0 {
+		s.line, s.col = t.caret()
+	}
+	return s
 }
 
 // restore replaces the buffer + cursor + selection with s. It does not publish;

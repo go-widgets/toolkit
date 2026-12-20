@@ -323,7 +323,8 @@ func (c *CodeEditor) acceptCompletion() {
 		c.closeCompletion()
 		return
 	}
-	it := c.compItems[c.CompletionSelection().Get()]
+	// clampCompSel notified, and a subscriber may have moved the selection again.
+	it := c.compItems[clampInt(c.CompletionSelection().Get(), 0, len(c.compItems)-1)]
 	insert := it.InsertText
 	if insert == "" {
 		insert = it.Label

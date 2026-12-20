@@ -167,6 +167,99 @@ func TestUndoDoesNotBringBackACaretOutsideTheText(t *testing.T) {
 	}
 }
 
+// The host may call Undo and Redo itself, with no key before them to settle the
+// caret: the state each one records for the other has its caret in the text too.
+func TestUndoAndRedoRecordTheCaretInsideTheText(t *testing.T) {
+	tv := NewTextView("ab")
+	typed("x")(tv)
+	out := func() { tv.CursorLine().Set(99); tv.CursorCol().Set(99) }
+	out()
+	tv.Undo()
+	checkTextAndCaret(t, tv, "ab", 0, 0)
+	tv.Redo()
+	checkTextAndCaret(t, tv, "xab", 0, 3)
+	tv.Undo()
+	out()
+	tv.Redo()
+	tv.Undo()
+	checkTextAndCaret(t, tv, "ab", 0, 2)
+}
+
+// An edit that no key settles first records a zero view as it is, with no line.
+func TestZeroTextViewUndoesAnInputMethodEdit(t *testing.T) {
+	for name, do := range map[string]func(*TextView){
+		"commit":       func(tv *TextView) { tv.ReplaceInput(-1, -1, "x") },
+		"composition":  func(tv *TextView) { tv.SetMarkedInput("x", 1, 1, -1, -1) },
+		"replace text": func(tv *TextView) { tv.ReplaceText("x") },
+	} {
+		t.Run(name, func(t *testing.T) {
+			tv := &TextView{}
+			mustNotPanic(t, name, func() { do(tv) })
+			if got := tv.Text().Get(); got != "x" {
+				t.Fatalf("text = %q, want x", got)
+			}
+			mustNotPanic(t, "undo, then typing", func() {
+				tv.Undo()
+				checkTextAndCaret(t, tv, "", 0, 0)
+				typed("z")(tv)
+			})
+			checkTextAndCaret(t, tv, "z", 0, 1)
+		})
+	}
+}
+
+// An input method gives offsets in the text it saw. OnHistory runs before they are
+// used and may have replaced that text: they are read again in the new one.
+func TestInputMethodEditAfterOnHistoryReplacesTheText(t *testing.T) {
+	for name, do := range map[string]func(*TextView){
+		"commit":      func(tv *TextView) { tv.ReplaceInput(4, 6, "x") },
+		"composition": func(tv *TextView) { tv.SetMarkedInput("x", 1, 1, 4, 6) },
+	} {
+		for text, want := range map[string]string{"": "x", "abc": "abcx", "éééééé": "ééééx"} {
+			t.Run(name+"/"+text, func(t *testing.T) {
+				tv := NewTextView("abcdef")
+				tv.OnHistory = func(bool) { tv.OnHistory = nil; tv.SetText(text) }
+				mustNotPanic(t, name, func() { do(tv) })
+				checkTextAndCaret(t, tv, want, 0, len([]rune(want)))
+			})
+		}
+	}
+}
+
+// "Here" is the selection, also when the caret that stands at its start is outside
+// the text.
+func TestInputMethodEditReplacesTheSelectionOfACaretOutsideTheText(t *testing.T) {
+	for name, do := range map[string]func(*TextView){
+		"commit":      func(tv *TextView) { tv.ReplaceInput(-1, -1, "x") },
+		"composition": func(tv *TextView) { tv.SetMarkedInput("x", 1, 1, -1, -1) },
+	} {
+		for _, tc := range []struct {
+			caret  int
+			sel    Selection
+			anchor int
+			text   string
+			col    int
+		}{
+			{-5, Selection{0, 0, 0, 2}, 2, "x\ncd", 1},
+			{99, Selection{0, 2, 1, 1}, 4, "abxd", 3},
+			{99, Selection{0, 0, 0, 2}, 0, "x\ncd", 1},  // the caret at the end
+			{0, Selection{-5, -5, 0, 2}, 2, "x\ncd", 1}, // the selection starts outside the text
+		} {
+			t.Run(fmt.Sprintf("%s/%d/%v", name, tc.caret, tc.sel), func(t *testing.T) {
+				tv := NewTextView("ab\ncd")
+				tv.SetSelection(tc.sel)
+				tv.CursorLine().Set(0)
+				tv.CursorCol().Set(tc.caret)
+				if a, _ := tv.InputSelection(); a != tc.anchor {
+					t.Errorf("anchor = %d, want %d", a, tc.anchor)
+				}
+				do(tv)
+				checkTextAndCaret(t, tv, tc.text, 0, tc.col)
+			})
+		}
+	}
+}
+
 // Settling the line notifies; a subscriber that shortens the text then must not
 // leave the column outside the new line.
 func TestSettlingTheCaretSurvivesASubscriberThatReplacesTheText(t *testing.T) {
@@ -222,6 +315,11 @@ func TestEditsSurviveAHostThatActsInTheMiddle(t *testing.T) {
 		"ArrowUp":    keyDown("ArrowUp"),
 		"ArrowDown":  keyDown("ArrowDown"),
 		"End":        keyDown("End"),
+
+		"input method commit here":      func(tv *TextView) { tv.ReplaceInput(-1, -1, "x") },
+		"input method commit at":        func(tv *TextView) { tv.ReplaceInput(8, 12, "x") },
+		"input method composition here": func(tv *TextView) { tv.SetMarkedInput("xy", 1, 2, -1, -1) },
+		"input method composition at":   func(tv *TextView) { tv.SetMarkedInput("xy", 1, 2, 8, 12) },
 	}
 	for hook, install := range hooks {
 		for what, act := range acts {
@@ -349,6 +447,24 @@ func TestCompletionSettlesTheCaret(t *testing.T) {
 			c := open(t, "al")
 			c.CompletionSelection().Set(sel)
 			mustNotPanic(t, "accept", func() { c.OnEvent(enter) })
+			checkTextAndCaret(t, c.TextView, want, 0, len(want))
+		}
+	})
+	t.Run("a subscriber moves the selection out of the list", func(t *testing.T) {
+		for sel, want := range map[int]string{5: "alps", -3: "alpha"} {
+			c := open(t, "al")
+			c.CompletionSelection().Set(99)
+			done := false
+			c.CompletionSelection().Subscribe(func(int) {
+				if !done {
+					done = true
+					c.CompletionSelection().Set(sel)
+				}
+			})
+			mustNotPanic(t, "accept", func() { c.OnEvent(enter) })
+			if !done {
+				t.Fatal("accepting did not notify")
+			}
 			checkTextAndCaret(t, c.TextView, want, 0, len(want))
 		}
 	})
