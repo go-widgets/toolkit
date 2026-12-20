@@ -221,12 +221,13 @@ func TestEditsSurviveAHostThatActsInTheMiddle(t *testing.T) {
 		"ArrowRight": keyDown("ArrowRight"),
 		"ArrowUp":    keyDown("ArrowUp"),
 		"ArrowDown":  keyDown("ArrowDown"),
+		"End":        keyDown("End"),
 	}
 	for hook, install := range hooks {
 		for what, act := range acts {
 			for edit, do := range edits {
-				// From 99,99 the host acts while the caret is being settled.
-				for _, at := range [][2]int{{0, 0}, {0, 6}, {1, 0}, {1, 4}, {2, 0}, {99, 99}} {
+				// From the last two the host acts while the caret is being settled.
+				for _, at := range [][2]int{{0, 0}, {0, 6}, {1, 0}, {1, 4}, {2, 0}, {99, 99}, {0, -5}} {
 					t.Run(fmt.Sprintf("%s/%s/%s/%v", hook, what, edit, at), func(t *testing.T) {
 						tv := NewTextView("abcdef\nghijkl\nmn")
 						tv.CursorLine().Set(at[0])
