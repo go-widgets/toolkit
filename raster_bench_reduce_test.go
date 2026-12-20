@@ -1,5 +1,7 @@
 package toolkit
 
+import "testing"
+
 // The reduced counterparts of the enlarged Image and Wallpaper benchmarks: a
 // 2000x1400 source drawn into the 1000x700 window, so every axis is reduced.
 // PerPixel runs blitImage's own fallback (the back-end has no DrawImage), the
