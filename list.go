@@ -798,6 +798,10 @@ func (l *ListBox) extendSelection(code string) {
 	if end < 0 {
 		end = anchor
 	}
+	// Clamped like the anchor: Items may have shrunk in the middle of this
+	// extension, and rovingIndex reads an end past the last row as "after the
+	// last row".
+	end = min(end, l.itemCount()-1)
 	next, ok := rovingIndex(end, l.itemCount(), l.visibleRows(), code)
 	if !ok {
 		return
