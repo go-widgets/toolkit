@@ -49,7 +49,8 @@ func rovingIndex(cur, n, page int, code string) (int, bool) {
 	case "PageDown":
 		return min(base+page, n-1), true
 	case "PageUp":
-		return max(base-page, 0), true
+		// page can be 0 (no room for a row), which would leave base at n.
+		return min(max(base-page, 0), n-1), true
 	case "Home":
 		return 0, true
 	case "End":

@@ -280,7 +280,8 @@ func (c *CardList[T]) onKey(ev toolkit.Event) {
 	}
 	n := c.VirtualList.modelLen()
 	if ns, ok := selectMove(c.Selected, n, c.pageRows(), ev.Code); ok {
-		old := c.Selected
+		// Rows that no longer exist are not a distance the user navigated.
+		old := min(c.Selected, n)
 		c.Selected = ns
 		if c.OnSelect != nil {
 			c.OnSelect(ns)
@@ -345,7 +346,7 @@ func selectMove(cur, n, page int, code string) (int, bool) {
 		if base < 0 {
 			base = 0
 		}
-		return max(base-page, 0), true
+		return min(max(base-page, 0), n-1), true
 	case "Home":
 		return 0, true
 	case "End":

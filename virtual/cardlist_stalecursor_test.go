@@ -36,6 +36,30 @@ func TestSelectMoveFromACursorPastTheEnd(t *testing.T) {
 	}
 }
 
+// A page of 0 still brings the cursor back inside the model.
+func TestSelectMovePagesByZeroFromACursorPastTheEnd(t *testing.T) {
+	if got, ok := selectMove(7, 3, 0, "PageUp"); !ok || got != 2 {
+		t.Errorf("selectMove(7, 3, 0, PageUp) = %d,%v, want 2,true", got, ok)
+	}
+}
+
+// Coming back from a stale cursor is one step, not a pull across the rows that
+// were removed: it must not ask for older items.
+func TestCardListStaleCursorIsNotAPull(t *testing.T) {
+	for _, code := range []string{"ArrowUp", "ArrowDown"} {
+		m := mvvm.NewObservableList[int](intItems(3)...)
+		c := NewCardList(m, nil, func(painter.Painter, *toolkit.Theme, toolkit.Rect, int, int, CardState) {})
+		c.SetBounds(toolkit.Rect{W: 100, H: 100})
+		c.Selected = 7 // left over from a longer model
+		tops := 0
+		c.OnReachTop = func() { tops++ }
+		c.OnEvent(toolkit.Event{Kind: toolkit.EventKeyDown, Code: code})
+		if tops != 0 {
+			t.Errorf("%s: OnReachTop fired %d time(s) on one step back into the model", code, tops)
+		}
+	}
+}
+
 // After the model shrinks below Selected, OnSelect must only ever receive an
 // index a handler can look up in the model.
 func TestCardListOnSelectStaysInsideAShrunkModel(t *testing.T) {

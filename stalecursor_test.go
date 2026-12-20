@@ -35,6 +35,46 @@ func TestRovingIndexFromACursorPastTheEnd(t *testing.T) {
 	}
 }
 
+// A widget with no room for a row pages by 0: the cursor still comes back inside.
+func TestRovingIndexPagesByZeroFromACursorPastTheEnd(t *testing.T) {
+	for _, code := range []string{"PageUp", "PageDown"} {
+		if got, ok := rovingIndex(7, 3, 0, code); !ok || got != 2 {
+			t.Errorf("rovingIndex(7, 3, 0, %q) = %d,%v, want 2,true", code, got, ok)
+		}
+	}
+	if got, ok := rovingIndex(1, 3, 0, "PageUp"); !ok || got != 1 {
+		t.Errorf("a cursor inside the list moved: got %d,%v, want 1,true", got, ok)
+	}
+}
+
+// An open DropDown whose Options were cut under the selection moves back onto
+// an option that exists, and selects nothing when none is left.
+func TestDropDownArrowsAfterTheOptionsShrank(t *testing.T) {
+	for _, tc := range []struct {
+		code      string
+		options   []string
+		sel, want int
+	}{
+		{"ArrowUp", []string{"a", "b", "c"}, 7, 2},
+		{"ArrowDown", []string{"a", "b", "c"}, 7, 2},
+		{"ArrowUp", []string{"a", "b", "c"}, 2, 1},
+		{"ArrowUp", []string{"a", "b", "c"}, 0, 0},
+		{"ArrowDown", []string{"a", "b", "c"}, 1, 2},
+		{"ArrowDown", []string{"a", "b", "c"}, 2, 2},
+		{"ArrowDown", []string{"a"}, 7, 0},
+		{"ArrowUp", nil, 7, 7},
+		{"ArrowDown", nil, 7, 7},
+	} {
+		d := NewDropDown(tc.options, 0)
+		d.Selected().Set(tc.sel)
+		d.Open().Set(true)
+		d.OnEvent(Event{Kind: EventKeyDown, Code: tc.code})
+		if got := d.Selected().Get(); got != tc.want {
+			t.Errorf("%s from %d over %d options: Selected = %d, want %d", tc.code, tc.sel, len(tc.options), got, tc.want)
+		}
+	}
+}
+
 // ArrowUp after the rows were cut under the cursor selects the last row that
 // remains, in a ListBox and in a Table.
 func TestArrowUpAfterTheRowsShrank(t *testing.T) {
