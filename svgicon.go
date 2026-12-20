@@ -86,7 +86,7 @@ func SVGIcon(doc string) func(p painter.Painter, r Rect, ink RGBA) {
 		if meta.stretch {
 			// "none": rasterise straight to the box with one scale per axis
 			// (svg.Options.ScaleX/ScaleY), so no column or row is dropped by a
-			// nearest-neighbour shrink; only a box past the pixel bound is enlarged.
+			// shrink; only a box past the pixel bound is enlarged.
 			px, py = iconStretchPx(r)
 		}
 		ras := rasterizeIconAxes(doc, sum, ink, px, py)
@@ -95,7 +95,7 @@ func SVGIcon(doc string) func(p painter.Painter, r Rect, ink RGBA) {
 		}
 		// Without "none" the raster is the largest size of the SVG's own aspect
 		// that fits the box (SVG 2 §8.7, "xMidYMid meet"), so the blit is 1:1 and
-		// centred: DrawImage samples nearest-neighbour, and squeezing a 64-px
+		// centred: a reduced blit now averages, but it used to sample one pixel, and squeezing a 64-px
 		// raster into a 14-px box dropped most of each stroke -- the jagged icons
 		// a HiDPI-aware host still showed. Only a document with no viewBox, or
 		// "none", is resized by the blit, and then only downwards.
