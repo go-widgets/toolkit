@@ -155,3 +155,107 @@ func TestBlitReducedSkipsInvisibleAndKeepsOpaque(t *testing.T) {
 		t.Fatalf("opaque area drew %v, want 200 100 50 255", got)
 	}
 }
+
+// countPixels counts the pixels handed to PutPixel, to tell "not drawn" from
+// "drawn with nothing in it".
+type countPixels struct {
+	*noImage
+	n int
+}
+
+func (c *countPixels) PutPixel(x, y int, ink RGBA) {
+	c.n++
+	c.noImage.PutPixel(x, y, ink)
+}
+
+// A fully transparent area reaches the painter as no pixel at all, and the
+// division that un-premultiplies is never asked for a zero alpha.
+func TestBlitReducedDrawsNoPixelForATransparentArea(t *testing.T) {
+	src := make([]byte, 4*4*4)
+	for i := 0; i < len(src); i += 4 {
+		src[i], src[i+1], src[i+2] = 9, 9, 9
+	}
+	s := grounded(2, 2)
+	want := append([]byte(nil), s.Buf...)
+	c := &countPixels{noImage: &noImage{basePainter{p: s}}}
+	blitImage(c, Rect{W: 2, H: 2}, Rect{W: 2, H: 2}, src, 4, 4)
+	if c.n != 0 {
+		t.Fatalf("%d pixels drawn from a transparent picture", c.n)
+	}
+	if maxByteDiff(s.Buf, want) != 0 {
+		t.Fatal("a transparent picture changed the surface")
+	}
+	if got := unPremul(7, 0); got != 0 {
+		t.Fatalf("unPremul(7, 0) = %d, want 0", got)
+	}
+}
+
+// A destination that shows nothing is not drawn, whether it lies off the
+// surface, outside the clip or has no area, and a reversed span is not an
+// allocation size.
+func TestBlitReducedOfAnInvisibleDestinationDrawsNothing(t *testing.T) {
+	src := gradient(8, 8)
+	for name, tc := range map[string]struct{ dst, clip Rect }{
+		"left of the clip":  {Rect{X: 0, Y: 0, W: 4, H: 4}, Rect{X: 6, Y: 0, W: 4, H: 4}},
+		"above the clip":    {Rect{X: 0, Y: 0, W: 4, H: 4}, Rect{X: 0, Y: 6, W: 4, H: 4}},
+		"right of surface":  {Rect{X: 20, Y: 0, W: 4, H: 4}, Rect{X: 0, Y: 0, W: 30, H: 30}},
+		"below the surface": {Rect{X: 0, Y: 20, W: 4, H: 4}, Rect{X: 0, Y: 0, W: 30, H: 30}},
+	} {
+		s := grounded(10, 10)
+		c := &countPixels{noImage: &noImage{basePainter{p: s}}}
+		blitImage(c, tc.dst, tc.clip, src, 8, 8)
+		if c.n != 0 {
+			t.Fatalf("%s: %d pixels drawn", name, c.n)
+		}
+	}
+}
+
+// Reducing one axis while enlarging the other still averages the reduced one:
+// the straight blit is only for a destination at least as big on both.
+func TestThumbnailNearestOfAMixedReductionIsStillNearest(t *testing.T) {
+	const iw, ih = 6, 6
+	src := make([]byte, iw*ih*4)
+	for i := 0; i < iw*ih; i++ {
+		v := byte(0)
+		if (i/iw)%2 == 0 {
+			v = 255
+		}
+		src[i*4], src[i*4+1], src[i*4+2], src[i*4+3] = v, v, v, 255
+	}
+	for name, d := range map[string]Rect{
+		"wider, shorter":   {W: 9, H: 3},
+		"narrower, taller": {W: 3, H: 9},
+	} {
+		th := NewThumbnail(src, iw, ih)
+		s := surface(d.W, d.H)
+		th.drawNearest(s, d)
+		for y := 0; y < d.H; y++ {
+			for x := 0; x < d.W; x++ {
+				want := samplePixel(src, iw, x*iw/d.W, y*ih/d.H)
+				if got := samplePixel(s.Buf, s.Width, x, y); got != want {
+					t.Fatalf("%s: pixel %d,%d is %v, nearest takes %v", name, x, y, got, want)
+				}
+			}
+		}
+	}
+}
+
+// The reused sample buffer grows with the destination and a smaller frame
+// afterwards still paints from the right bytes.
+func TestThumbnailNearestBufferGrowsAndShrinks(t *testing.T) {
+	const iw, ih = 16, 16
+	src := gradient(iw, ih)
+	th := NewThumbnail(src, iw, ih)
+	for _, d := range []Rect{{W: 4, H: 4}, {W: 12, H: 12}, {W: 5, H: 5}} {
+		s := surface(d.W, d.H)
+		th.drawNearest(s, d)
+		for y := 0; y < d.H; y++ {
+			for x := 0; x < d.W; x++ {
+				want := samplePixel(src, iw, x*iw/d.W, y*ih/d.H)
+				if got := samplePixel(s.Buf, s.Width, x, y); got != want {
+					t.Fatalf("%v: pixel %d,%d is %v, nearest takes %v", d, x, y, got, want)
+				}
+			}
+		}
+	}
+}

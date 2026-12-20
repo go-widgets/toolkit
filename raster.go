@@ -259,10 +259,9 @@ func blitReduced(p painter.Painter, dst, clip Rect, src []byte, srcW, srcH int) 
 	x0, y0 := max(dst.X, clip.X, 0), max(dst.Y, clip.Y, 0)
 	x1 := min(dst.X+dst.W, clip.X+clip.W, sw)
 	y1 := min(dst.Y+dst.H, clip.Y+clip.H, sh)
-	if x1 <= x0 || y1 <= y0 {
-		return
-	}
-	w, h := x1-x0, y1-y0
+	// Nothing visible leaves w or h at 0, so the scratch is empty and no pixel
+	// is walked; no early return is needed.
+	w, h := max(0, x1-x0), max(0, y1-y0)
 	scratch := &painter.PixelPainter{Buf: make([]byte, w*h*4), Width: w, Height: h}
 	scratch.DrawImage(Rect{X: dst.X - x0, Y: dst.Y - y0, W: dst.W, H: dst.H}, src, srcW, srcH)
 	for y := 0; y < h; y++ {
@@ -284,6 +283,9 @@ func blitReduced(p painter.Painter, dst, clip Rect, src []byte, srcW, srcH int) 
 // unPremul divides a premultiplied channel by its alpha, rounded half up and
 // capped at 255 (rounding in the premultiplied value can push it past).
 func unPremul(v uint8, a int) uint8 {
+	if a == 0 {
+		return 0
+	}
 	return uint8(min(255, (int(v)*255+a/2)/a))
 }
 
