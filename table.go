@@ -2258,6 +2258,11 @@ func (t *Table) extendRowSelection(code string) {
 	if end < 0 {
 		end = max(anchor, 0)
 	}
+	// The moving end is clamped like the anchor: Rows may have shrunk in the
+	// middle of this extension, and rovingIndex reads an end past the last row
+	// as "after the last row", so Shift+Up would land back on the last row
+	// instead of one above it.
+	end = min(end, len(t.Rows)-1)
 	// ⛔ Asked BEFORE the anchor is seeded. rovingIndex refuses an empty table
 	// and a key that means no movement, and asking it first is what makes a
 	// separate "is the table empty" guard unnecessary -- a guard that, sitting
