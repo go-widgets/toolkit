@@ -427,7 +427,6 @@ func (t *TextView) clampedPos(line, col int) (int, int) {
 func (t *TextView) settleCaret() {
 	if len(t.lines) == 0 {
 		t.lines = []string{""}
-		t.colsOK = false
 		t.MarkDirty() // the gutter numbers the new line
 	}
 	l, c := t.clampedPos(t.CursorLine().Get(), t.CursorCol().Get())
