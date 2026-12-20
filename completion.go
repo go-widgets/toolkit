@@ -159,7 +159,7 @@ func defaultWordChar(r rune) bool {
 // ("", CursorCol), which prefix-matches every candidate.
 func (c *CodeEditor) currentWord() (word string, start int) {
 	isWord := c.wordCharFn()
-	line, col := c.CursorLine().Get(), c.CursorCol().Get()
+	line, col := c.caret()
 	runes := []rune(c.lines[line])
 	start = col
 	for start > 0 && isWord(runes[start-1]) {
@@ -315,10 +315,9 @@ func (c *CodeEditor) scrollCompletion(delta int) {
 //
 // The host may have moved the caret, replaced the text or set the selection
 // since the popup opened, so all three are settled first and the word is the one
-// before the caret as it is now.
+// before the caret as it is now, after the undo step has run the host's OnHistory.
 func (c *CodeEditor) acceptCompletion() {
 	c.settleCaret()
-	_, c.compWordStart = c.currentWord()
 	c.clampCompSel()
 	if len(c.compItems) == 0 {
 		c.closeCompletion()
@@ -331,12 +330,14 @@ func (c *CodeEditor) acceptCompletion() {
 	}
 	body, caretOff := parseSnippet(insert)
 	c.pushUndo()
-	line := c.CursorLine().Get()
+	_, c.compWordStart = c.currentWord()
+	line, col := c.caret()
 	runes := []rune(c.lines[line])
 	before := runes[:c.compWordStart]
-	after := runes[c.CursorCol().Get():]
+	after := runes[col:]
 	merged := append(append(append([]rune{}, before...), []rune(body)...), after...)
 	c.lines[line] = string(merged)
+	c.CursorLine().Set(line)
 	c.CursorCol().Set(c.compWordStart + caretOff)
 	c.sync() // publish the edit onto the Text() Observable (OnChange's successor)
 	c.closeCompletion()

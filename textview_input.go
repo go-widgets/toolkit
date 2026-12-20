@@ -140,6 +140,7 @@ func (t *TextView) ReplaceInput(start, end int, text string) {
 			return
 		}
 	}
+	t.settleCaret() // Undo must not bring back a caret outside the text
 	b0, b1, s0 := resolve(t.InputText(), start, end, t.selectionOrMark)
 	if b0 == b1 && text == "" {
 		return
@@ -160,6 +161,7 @@ func (t *TextView) SetMarkedInput(text string, selStart, selEnd, replStart, repl
 	if t.Disabled().Get() || t.ann.open { // a composition is not previewed in the panel: its commit is typed
 		return
 	}
+	t.settleCaret() // Undo must not bring back a caret outside the text
 	b0, b1, s0 := resolve(t.InputText(), replStart, replEnd, t.selectionOrMark)
 	if !t.marked {
 		if b0 == b1 && text == "" {

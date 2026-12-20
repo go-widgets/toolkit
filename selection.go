@@ -151,7 +151,9 @@ func (t *TextView) DeleteSelection() {
 	if sel.IsEmpty() || t.Disabled().Get() {
 		return
 	}
+	t.settleCaret() // Undo must not bring back a caret outside the text
 	t.pushUndo()
+	sel = t.clampedSel(sel) // both ran host code, which may have replaced the text
 	t.lines = DeleteSelection(t.lines, sel)
 	t.CursorLine().Set(sel.StartLine)
 	t.CursorCol().Set(sel.StartCol)

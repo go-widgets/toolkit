@@ -437,6 +437,14 @@ func (t *TextView) settleCaret() {
 	t.CursorCol().Set(c)
 }
 
+// caret returns the caret's position in the text. An edit reads it here each time
+// it needs it: OnHistory and the subscribers of Text and of the caret run in the
+// middle of an edit, and may have moved the caret out or replaced the text since
+// [TextView.settleCaret]. The buffer must have a line.
+func (t *TextView) caret() (line, col int) {
+	return t.clampedPos(t.CursorLine().Get(), t.CursorCol().Get())
+}
+
 // maxUndo caps the undo history so a long editing session can't grow
 // the snapshot stack without bound.
 const maxUndo = 200
@@ -884,7 +892,7 @@ func (t *TextView) onEvent(ev Event) {
 // handleKey runs the per-key navigation + delete operations.
 func (t *TextView) handleKey(code string) {
 	t.settleCaret()
-	cl, cc := t.CursorLine().Get(), t.CursorCol().Get()
+	cl, cc := t.caret()
 	switch code {
 	case "Backspace":
 		if cc > 0 || cl > 0 {
@@ -927,8 +935,8 @@ func (t *TextView) handleKey(code string) {
 	}
 }
 
-// insertText inserts s at the cursor, which the caller has settled; "\n" inside s
-// splits lines.
+// insertText inserts s at the cursor; "\n" inside s splits lines. The caller has
+// settled the caret, before its undo step.
 func (t *TextView) insertText(s string) {
 	if s == "" {
 		return
@@ -938,10 +946,11 @@ func (t *TextView) insertText(s string) {
 			t.splitLine()
 			continue
 		}
-		cl, cc := t.CursorLine().Get(), t.CursorCol().Get()
+		cl, cc := t.caret()
 		runes := []rune(t.lines[cl])
 		runes = append(runes[:cc], append([]rune{ch}, runes[cc:]...)...)
 		t.lines[cl] = string(runes)
+		t.CursorLine().Set(cl)
 		t.CursorCol().Set(cc + 1)
 	}
 	t.sync()
@@ -950,7 +959,7 @@ func (t *TextView) insertText(s string) {
 // splitLine breaks the current line at the cursor + moves the
 // cursor to col 0 of the new line.
 func (t *TextView) splitLine() {
-	cl, cc := t.CursorLine().Get(), t.CursorCol().Get()
+	cl, cc := t.caret()
 	cur := []rune(t.lines[cl])
 	left := string(cur[:cc])
 	right := string(cur[cc:])
@@ -963,10 +972,11 @@ func (t *TextView) splitLine() {
 
 // backspace removes the char before the cursor (or merges lines).
 func (t *TextView) backspace() {
-	cl, cc := t.CursorLine().Get(), t.CursorCol().Get()
+	cl, cc := t.caret()
 	if cc > 0 {
 		runes := []rune(t.lines[cl])
 		t.lines[cl] = string(append(runes[:cc-1], runes[cc:]...))
+		t.CursorLine().Set(cl)
 		t.CursorCol().Set(cc - 1)
 		t.sync()
 		return
@@ -975,29 +985,30 @@ func (t *TextView) backspace() {
 		return // at buffer start; nothing to delete
 	}
 	prev := []rune(t.lines[cl-1])
-	t.CursorCol().Set(len(prev))
 	t.lines[cl-1] = string(prev) + t.lines[cl]
 	t.lines = append(t.lines[:cl], t.lines[cl+1:]...)
+	t.CursorCol().Set(len(prev)) // notifies, so after the lines are whole again
 	t.CursorLine().Set(cl - 1)
 	t.sync()
 }
 
 // cursorLeft handles the wrap-to-previous-line case.
 func (t *TextView) cursorLeft() {
-	cl, cc := t.CursorLine().Get(), t.CursorCol().Get()
+	cl, cc := t.caret()
 	if cc > 0 {
 		t.CursorCol().Set(cc - 1)
 		return
 	}
 	if cl > 0 {
+		end := len([]rune(t.lines[cl-1])) // read before the line's subscribers run
 		t.CursorLine().Set(cl - 1)
-		t.CursorCol().Set(len([]rune(t.lines[cl-1])))
+		t.CursorCol().Set(end)
 	}
 }
 
 // cursorRight handles the wrap-to-next-line case.
 func (t *TextView) cursorRight() {
-	cl, cc := t.CursorLine().Get(), t.CursorCol().Get()
+	cl, cc := t.caret()
 	line := []rune(t.lines[cl])
 	if cc < len(line) {
 		t.CursorCol().Set(cc + 1)
@@ -1206,9 +1217,6 @@ func (t *TextView) CaretPixel(line, col int) (x, y int) {
 // clampCol clamps CursorCol to the current line's rune length, used
 // after ArrowUp / ArrowDown lands on a shorter line.
 func (t *TextView) clampCol() {
-	cl := t.CursorLine().Get()
-	maxCol := len([]rune(t.lines[cl]))
-	if t.CursorCol().Get() > maxCol {
-		t.CursorCol().Set(maxCol)
-	}
+	_, col := t.caret()
+	t.CursorCol().Set(col)
 }

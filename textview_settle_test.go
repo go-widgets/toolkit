@@ -131,7 +131,14 @@ func TestUndoDoesNotBringBackACaretOutsideTheText(t *testing.T) {
 			tv.SetSelection(Selection{0, 0, 0, 1})
 			tv.Paste("x")
 		},
-		"Enter": keyDown("Enter"),
+		"Enter":        keyDown("Enter"),
+		"replace text": func(tv *TextView) { tv.ReplaceText("xyz") },
+		"delete the selection": func(tv *TextView) {
+			tv.SetSelection(Selection{0, 0, 0, 1})
+			tv.DeleteSelection()
+		},
+		"input method commit":      func(tv *TextView) { tv.ReplaceInput(0, 1, "x") },
+		"input method composition": func(tv *TextView) { tv.SetMarkedInput("x", 1, 1, 0, 1) },
 	} {
 		t.Run(name, func(t *testing.T) {
 			tv := NewTextView("ab")
@@ -181,6 +188,104 @@ func TestSettlingTheCaretSurvivesASubscriberThatReplacesTheText(t *testing.T) {
 	}
 }
 
+// OnHistory and the subscribers run in the middle of an edit. One that moves the
+// caret out of the text, or replaces the text, must not make the rest of the edit
+// index outside it, and typing on brings the caret back inside.
+func TestEditsSurviveAHostThatActsInTheMiddle(t *testing.T) {
+	acts := map[string]func(*TextView){
+		"column out":   func(tv *TextView) { tv.CursorCol().Set(99) },
+		"line out":     func(tv *TextView) { tv.CursorLine().Set(99) },
+		"before start": func(tv *TextView) { tv.CursorLine().Set(-5); tv.CursorCol().Set(-5) },
+		"empty text":   func(tv *TextView) { tv.SetText("") },
+	}
+	hooks := map[string]func(*TextView, func()){
+		"OnHistory": func(tv *TextView, act func()) { tv.OnHistory = func(bool) { act() } },
+		"Text":      func(tv *TextView, act func()) { tv.Text().Subscribe(func(string) { act() }) },
+		"line":      func(tv *TextView, act func()) { tv.CursorLine().Subscribe(func(int) { act() }) },
+		"column":    func(tv *TextView, act func()) { tv.CursorCol().Subscribe(func(int) { act() }) },
+	}
+	edits := map[string]func(*TextView){
+		"type":  typed("x"),
+		"paste": func(tv *TextView) { tv.Paste("x\nyz") },
+		"paste over a selection": func(tv *TextView) {
+			tv.SetSelection(Selection{0, 3, 1, 4})
+			tv.Paste("x")
+		},
+		"cut": func(tv *TextView) {
+			tv.SetSelection(Selection{0, 3, 1, 4})
+			tv.CutSelection()
+		},
+		"Enter":      keyDown("Enter"),
+		"Backspace":  keyDown("Backspace"),
+		"ArrowLeft":  keyDown("ArrowLeft"),
+		"ArrowRight": keyDown("ArrowRight"),
+		"ArrowUp":    keyDown("ArrowUp"),
+		"ArrowDown":  keyDown("ArrowDown"),
+	}
+	for hook, install := range hooks {
+		for what, act := range acts {
+			for edit, do := range edits {
+				for _, at := range [][2]int{{0, 0}, {0, 6}, {1, 0}, {1, 4}} {
+					t.Run(fmt.Sprintf("%s/%s/%s/%v", hook, what, edit, at), func(t *testing.T) {
+						tv := NewTextView("abcdef\nghijkl")
+						tv.CursorLine().Set(at[0])
+						tv.CursorCol().Set(at[1])
+						done := false
+						install(tv, func() {
+							if !done {
+								done = true
+								act(tv)
+							}
+						})
+						mustNotPanic(t, edit, func() { do(tv) })
+						// The host may act after the edit's last write, or only on the
+						// first character; the second one finds it quiet.
+						mustNotPanic(t, "the next characters", func() { typed("z")(tv); typed("z")(tv) })
+						l, c := tv.CursorLine().Get(), tv.CursorCol().Get()
+						if wl, wc := tv.clampedPos(l, c); wl != l || wc != c {
+							t.Errorf("caret = %d,%d outside %q", l, c, tv.Text().Get())
+						}
+					})
+				}
+			}
+		}
+	}
+}
+
+// What such an edit gives, where the host only moved the caret.
+func TestAnEditContinuesFromTheCaretTheHostMoved(t *testing.T) {
+	t.Run("paste over a selection", func(t *testing.T) {
+		tv := NewTextView("abcdef\nghijkl")
+		tv.SetSelection(Selection{0, 3, 1, 4})
+		done := false
+		tv.Text().Subscribe(func(string) {
+			if !done {
+				done = true
+				tv.CursorCol().Set(99)
+			}
+		})
+		tv.Paste("x")
+		checkTextAndCaret(t, tv, "abcklx", 0, 6)
+	})
+	for name, tc := range map[string]struct {
+		do        func(*TextView)
+		text      string
+		line, col int
+	}{
+		"type":      {typed("x"), "ab\ncdx", 1, 3},
+		"Backspace": {keyDown("Backspace"), "ab\nc", 1, 1},
+		"Enter":     {keyDown("Enter"), "ab\ncd\n", 2, 0},
+	} {
+		t.Run(name, func(t *testing.T) {
+			tv := NewTextView("ab\ncd")
+			tv.CursorCol().Set(1)
+			tv.OnHistory = func(bool) { tv.CursorLine().Set(99) }
+			tc.do(tv)
+			checkTextAndCaret(t, tv, tc.text, tc.line, tc.col)
+		})
+	}
+}
+
 // The completion popup reads the word before the caret, so it settles it too.
 func TestCompletionSettlesTheCaret(t *testing.T) {
 	trigger := Event{Kind: EventKeyDown, Code: "Ctrl+Space"}
@@ -222,6 +327,18 @@ func TestCompletionSettlesTheCaret(t *testing.T) {
 		c := open(t, "foo al")
 		c.SetText("al")
 		c.CursorCol().Set(2) // SetText put the caret at the start
+		mustNotPanic(t, "accept", func() { c.OnEvent(enter) })
+		checkTextAndCaret(t, c.TextView, "alpha", 0, 5)
+	})
+	t.Run("OnHistory moves the caret", func(t *testing.T) {
+		c := open(t, "foo al")
+		c.OnHistory = func(bool) { c.CursorLine().Set(99) }
+		mustNotPanic(t, "accept", func() { c.OnEvent(enter) })
+		checkTextAndCaret(t, c.TextView, "foo alpha", 0, 9)
+	})
+	t.Run("OnHistory replaces the text", func(t *testing.T) {
+		c := open(t, "foo al")
+		c.OnHistory = func(bool) { c.OnHistory = nil; c.SetText("") }
 		mustNotPanic(t, "accept", func() { c.OnEvent(enter) })
 		checkTextAndCaret(t, c.TextView, "alpha", 0, 5)
 	})
