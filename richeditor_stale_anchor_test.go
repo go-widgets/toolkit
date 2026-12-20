@@ -58,3 +58,52 @@ func TestRichEditorAnchorInAnEmptiedDocumentIsTheOrigin(t *testing.T) {
 		t.Errorf("selection = %+v, want the origin on both ends", got)
 	}
 }
+
+func staleSelectionEditor(newDoc string) *RichEditor {
+	e := NewRichEditor(staleAnchorDoc())
+	e.Selection().Set(DocSelection{Start: DocPos{4, 1}, End: DocPos{4, 3}})
+	e.Caret().Set(DocPos{4, 3})
+	e.Doc().Set(richdoc.New().P(richdoc.Txt(newDoc)).Doc())
+	return e
+}
+
+func editorText(e *RichEditor) string {
+	rs, _ := blockContent(e.editBlocks()[0])
+	out := make([]rune, len(rs))
+	for i, c := range rs {
+		out[i] = c.r
+	}
+	return string(out)
+}
+
+// TestRichEditorKeysAfterTheDocumentShrankUnderASelectionStillEdit: the stale
+// caret made Backspace, Delete and typing do nothing.
+func TestRichEditorKeysAfterTheDocumentShrankUnderASelectionStillEdit(t *testing.T) {
+	e := staleSelectionEditor("abcdef")
+	e.OnEvent(Event{Kind: EventKeyDown, Code: "Backspace"})
+	if got := editorText(e); got != "abcde" {
+		t.Errorf("Backspace: %q, want %q (text that was never selected must stay)", got, "abcde")
+	}
+	e = staleSelectionEditor("a")
+	e.OnEvent(Event{Kind: EventChar, Code: "x"})
+	if got := editorText(e); got != "ax" {
+		t.Errorf("typed char: %q, want %q", got, "ax")
+	}
+	e = staleSelectionEditor("a")
+	e.OnEvent(Event{Kind: EventKeyDown, Code: "Delete"})
+	if got := editorText(e); got != "a" {
+		t.Errorf("Delete at the end: %q, want %q", got, "a")
+	}
+}
+
+// TestRichEditorClampPosInAPastTheEndBlockGoesToTheEnd: a block that no longer
+// exists maps to the end of the last one.
+func TestRichEditorClampPosInAPastTheEndBlockGoesToTheEnd(t *testing.T) {
+	d := richdoc.New().P(richdoc.Txt("ab")).P(richdoc.Txt("cde")).Doc()
+	if got := clampPosIn(d, DocPos{9, 1}); got != (DocPos{1, 3}) {
+		t.Errorf("clampPosIn past the end = %+v, want {1 3}", got)
+	}
+	if got := clampPosIn(d, DocPos{0, 9}); got != (DocPos{0, 2}) {
+		t.Errorf("clampPosIn offset past the end = %+v, want {0 2}", got)
+	}
+}

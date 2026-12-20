@@ -470,8 +470,28 @@ func clampPosIn(d *richdoc.Document, pos DocPos) DocPos {
 	if len(d.Blocks) == 0 {
 		return DocPos{}
 	}
-	bi := reClamp(pos.Block, 0, len(d.Blocks)-1)
+	last := len(d.Blocks) - 1
+	if pos.Block > last {
+		// A block past the end goes to the END of the last one, not to its old
+		// offset in it: that offset named text nobody had selected.
+		return DocPos{last, blockLen(d.Blocks[last])}
+	}
+	bi := reClamp(pos.Block, 0, last)
 	return DocPos{bi, reClamp(pos.Off, 0, blockLen(d.Blocks[bi]))}
+}
+
+// settle pulls the caret and the selection back inside the document after a
+// host replaced Doc() with a shorter one under them. Without it a stale caret
+// made Backspace, Delete and typing do nothing (their guards refuse a block past
+// the end) and a stale selection swallowed the key in DeleteSelection.
+func (e *RichEditor) settle() {
+	d := e.docValue()
+	if c := e.Caret().Get(); clampPosIn(d, c) != c {
+		e.Caret().Set(clampPosIn(d, c))
+	}
+	if s := e.Selection().Get(); clampPosIn(d, s.Start) != s.Start || clampPosIn(d, s.End) != s.End {
+		e.Selection().Set(DocSelection{Start: clampPosIn(d, s.Start), End: clampPosIn(d, s.End)})
+	}
 }
 
 // insertCell splices c into rs at off.

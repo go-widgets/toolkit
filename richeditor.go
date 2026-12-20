@@ -618,6 +618,7 @@ func (e *RichEditor) OnEvent(ev Event) {
 		if ev.Code == "" {
 			return
 		}
+		e.settle()
 		if e.HasSelection() {
 			e.DeleteSelection()
 		}
@@ -628,6 +629,7 @@ func (e *RichEditor) OnEvent(ev Event) {
 
 // handleKey runs keyboard navigation, selection extension and editing.
 func (e *RichEditor) handleKey(ev Event) {
+	e.settle()
 	switch ev.Code {
 	case "ArrowLeft":
 		e.moveCaret(e.posLeft(), ev.Shift)

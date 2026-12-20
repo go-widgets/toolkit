@@ -135,3 +135,66 @@ func TestTextViewClampWithNoLinesDoesNothing(t *testing.T) {
 	tv.lines = nil
 	mustNotPanic(t, "clampSelectionToBuffer", tv.clampSelectionToBuffer)
 }
+
+// TestTextViewDragBackspaceCopyDoesNotPanic: input events only. Dragging from the
+// end of line 1 to the start of line 2 and pressing Backspace joins the lines;
+// the clamp then sent the removed line to the last line but kept its column, so
+// the two ends came out reversed and Ctrl+C sliced runes[5:0].
+func TestTextViewDragBackspaceCopyDoesNotPanic(t *testing.T) {
+	tv := NewTextView("hello\nworld")
+	tv.SetBounds(Rect{W: 200, H: 100})
+	tv.OnEvent(Event{Kind: EventClick, X: 190, Y: 2})
+	tv.OnEvent(Event{Kind: EventMouseDrag, X: 0, Y: 25})
+	tv.OnEvent(Event{Kind: EventKeyDown, Code: "Backspace"})
+	assertOrderedSelection(t, tv)
+	mustNotPanic(t, "Ctrl+C", func() { tv.OnEvent(Event{Kind: EventKeyDown, Code: "Ctrl+C"}) })
+	mustNotPanic(t, "SelectionText", func() { tv.SelectionText() })
+}
+
+func assertOrderedSelection(t *testing.T, tv *TextView) {
+	t.Helper()
+	s := tv.Selection().Get()
+	if s.StartLine > s.EndLine || (s.StartLine == s.EndLine && s.StartCol > s.EndCol) {
+		t.Errorf("selection %+v has its start after its end", s)
+	}
+}
+
+// TestTextViewClampKeepsTheEndsInOrder: a position on a removed line goes to the
+// END of the last line, so two ends in document order stay in order.
+func TestTextViewClampKeepsTheEndsInOrder(t *testing.T) {
+	for _, set := range []struct {
+		name string
+		f    func(tv *TextView)
+	}{
+		{"SetText", func(tv *TextView) { tv.SetText("ab") }},
+		{"Text().Set", func(tv *TextView) { tv.Text().Set("ab") }},
+	} {
+		tv := NewTextView("hello\nworld")
+		tv.Selection().Set(Selection{0, 5, 1, 0})
+		set.f(tv)
+		assertOrderedSelection(t, tv)
+		if got := tv.Selection().Get(); got != (Selection{0, 2, 0, 2}) {
+			t.Errorf("%s: selection %+v, want the end of the last line on both ends", set.name, got)
+		}
+		mustNotPanic(t, set.name+" SelectionText", func() { tv.SelectionText() })
+	}
+}
+
+// TestTextViewCaretObserverReadingTheSelectionDoesNotPanic: the selection is
+// clamped before the caret moves, so a CursorLine subscriber that reads
+// SelectionText sees a selection inside the new text.
+func TestTextViewCaretObserverReadingTheSelectionDoesNotPanic(t *testing.T) {
+	for _, name := range []string{"SetText", "Text().Set"} {
+		tv := NewTextView("a\nb\nc\nd")
+		tv.Selection().Set(Selection{0, 0, 3, 1})
+		tv.CursorLine().Set(3)
+		tv.CursorLine().Subscribe(func(int) { tv.SelectionText() })
+		mustNotPanic(t, name, func() {
+			if name == "SetText" {
+				tv.SetText("x")
+			} else {
+				tv.Text().Set("x")
+			}
+		})
+	}
+}

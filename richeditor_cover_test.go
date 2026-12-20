@@ -72,10 +72,16 @@ func TestInvalidCaretOperationsAreSafe(t *testing.T) {
 	e := newSample()
 	before := richdoc.PlainText(e.docValue())
 	e.Caret().Set(DocPos{99, 0})
-	for _, code := range []string{"ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown", "Home", "End", "Backspace", "Delete", "Enter"} {
+	for _, code := range []string{"ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown", "Home", "End"} {
 		e.OnEvent(Event{Kind: EventKeyDown, Code: code})
 		e.Caret().Set(DocPos{99, 0})
 	}
+	// An editing key settles a stale caret into the document first (so the
+	// key is not dead after the document shrank); the guards behind it are
+	// driven directly.
+	e.backspace()
+	e.deleteForward()
+	e.splitBlock()
 	e.ToggleStrong() // no selection + invalid caret -> styleAtCaret guard
 	e.SetBlockType(BlockH1)
 	e.ToggleList(false)
