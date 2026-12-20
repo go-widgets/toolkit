@@ -212,13 +212,14 @@ func (c *CommandPalette) filtered() []int {
 }
 
 // clampSelected keeps Selected inside [0, len(filtered())-1]. On an empty
-// filtered list Selected and the scroll both reset to 0. Called after every Query mutation so a
-// shrinking list never leaves Selected dangling past the end.
+// filtered list Selected pins to 0, and clampScroll brings the scroll back to 0
+// with it. Called after every Query mutation so a shrinking list never leaves
+// Selected dangling past the end.
 func (c *CommandPalette) clampSelected() {
+	c.clampScroll()
 	n := len(c.filtered())
 	if n == 0 {
 		c.selected = 0
-		c.scroll = 0
 		return
 	}
 	if c.selected < 0 {
