@@ -82,8 +82,11 @@ func (c *CommandPalette) SetSelected(i int) {
 // MoveSelection shifts the selection by delta (negative = up, positive = down)
 // within the filtered list, clamped at both ends (no wraparound), matching the
 // ArrowUp/ArrowDown behaviour.
+//
+// A selection left past the end (Commands shrank under it) highlights no row, so
+// it counts as standing just after the last one: a move up lands on the last row.
 func (c *CommandPalette) MoveSelection(delta int) {
-	c.selected += delta
+	c.selected = min(c.selected, len(c.filtered())) + delta
 	c.clampSelected()
 }
 
@@ -209,9 +212,11 @@ func (c *CommandPalette) filtered() []int {
 }
 
 // clampSelected keeps Selected inside [0, len(filtered())-1]. On an empty
-// filtered list Selected pins to 0. Called after every Query mutation so a
-// shrinking list never leaves Selected dangling past the end.
+// filtered list Selected pins to 0, and clampScroll brings the scroll back to 0
+// with it. Called after every Query mutation so a shrinking list never leaves
+// Selected dangling past the end.
 func (c *CommandPalette) clampSelected() {
+	c.clampScroll()
 	n := len(c.filtered())
 	if n == 0 {
 		c.selected = 0
@@ -344,15 +349,9 @@ func (c *CommandPalette) onKey(code string) {
 			c.clampSelected()
 		}
 	case "ArrowDown":
-		if n := len(c.filtered()); c.selected < n-1 {
-			c.selected++
-		}
-		c.scrollSelectedIntoView()
+		c.MoveSelection(1)
 	case "ArrowUp":
-		if c.selected > 0 {
-			c.selected--
-		}
-		c.scrollSelectedIntoView()
+		c.MoveSelection(-1)
 	case "Enter":
 		c.activate()
 	case "Escape":
