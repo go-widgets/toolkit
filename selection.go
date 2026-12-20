@@ -4,7 +4,10 @@
 
 package toolkit
 
-import "strings"
+import (
+	"math"
+	"strings"
+)
 
 // Selection is a (start, end) range of TextView positions. Positions
 // are (line, col) pairs in rune coordinates -- same model the TextView
@@ -104,8 +107,9 @@ func DeleteSelection(lines []string, sel Selection) []string {
 // --- TextView selection API ----------------------------------------------
 
 // HasSelection reports whether the TextView's selection covers > 0
-// characters.
-func (t *TextView) HasSelection() bool { return !t.Selection().Get().IsEmpty() }
+// characters of the text. A selection lying wholly outside it covers none, so
+// this agrees with SelectionText and DeleteSelection.
+func (t *TextView) HasSelection() bool { return !t.clampedSel(t.Selection().Get()).IsEmpty() }
 
 // SelectionText returns the selected substring, or "". A selection that reaches
 // outside the text gives the part inside it.
@@ -129,12 +133,13 @@ func (t *TextView) SelectAll() {
 	if n == 0 {
 		return
 	}
-	last := []rune(t.lines[n-1])
-	// The selection last: a subscriber of any of the three may replace the text,
-	// and nothing here may then put the caret back past the new one.
+	// A subscriber of any of the three may replace the text, so each step measures
+	// the text as it is by then, and the selection, whose clamp needs no caret,
+	// comes last.
 	t.CursorLine().Set(n - 1)
-	t.CursorCol().Set(len(last))
-	t.Selection().Set(t.clampedSel(Selection{0, 0, n - 1, len(last)}))
+	_, col := t.clampedPos(t.CursorLine().Get(), math.MaxInt)
+	t.CursorCol().Set(col)
+	t.Selection().Set(t.clampedSel(Selection{0, 0, math.MaxInt, 0}))
 }
 
 // DeleteSelection removes the selected text + parks the cursor at

@@ -129,21 +129,70 @@ func TestTextViewSelectAllKeepsTheCaretInAReplacedText(t *testing.T) {
 }
 
 // TestTextViewSelectAllAfterACaretObserverReplacedTheText is the other order: a
-// caret subscriber replaces the text before the selection is set.
+// caret subscriber replaces the text before the selection is set. The column was
+// taken from the old text and the selection stopped at its line count.
 func TestTextViewSelectAllAfterACaretObserverReplacedTheText(t *testing.T) {
-	tv := NewTextView("hello\nworld")
-	done := false
-	tv.CursorLine().Subscribe(func(int) {
-		if !done {
-			done = true
-			tv.SetText("x")
+	for _, c := range []struct {
+		text string
+		want Selection
+	}{
+		{"x", Selection{0, 0, 0, 1}},
+		{"a\nb\nlonger", Selection{0, 0, 2, 6}},
+	} {
+		for _, on := range []string{"line", "column"} {
+			tv := NewTextView("hello\nworld")
+			done := false
+			replace := func(int) {
+				if !done {
+					done = true
+					tv.SetText(c.text)
+				}
+			}
+			if on == "line" {
+				tv.CursorLine().Subscribe(replace)
+			} else {
+				tv.CursorCol().Subscribe(replace)
+			}
+			tv.SelectAll()
+			if !done {
+				t.Fatalf("%s: the caret subscriber did not run", on)
+			}
+			if got := tv.Selection().Get(); got != c.want {
+				t.Errorf("%s, %q: selection %+v, want the whole new text", on, c.text, got)
+			}
+			l, col := tv.CursorLine().Get(), tv.CursorCol().Get()
+			if cl, cc := tv.clampedPos(l, col); cl != l || cc != col {
+				t.Errorf("%s: caret (%d,%d) is outside %q", on, l, col, c.text)
+			}
+			mustNotPanic(t, on+": typing", func() { tv.insertText("y") })
 		}
-	})
-	tv.SelectAll()
-	if !done {
-		t.Fatal("the caret subscriber did not run")
 	}
-	if got := tv.Selection().Get(); got != (Selection{0, 0, 0, 1}) {
-		t.Errorf("selection %+v, want the whole new text", got)
+}
+
+// TestTextViewPasteOverASelectionOutsideTheTextIsUndoable: the paste deletes the
+// selection, which records the undo step, or records it itself. A selection
+// wholly outside the text has nothing to delete, and must not pass for one that
+// has: the paste then recorded no step and kept a stale redo.
+func TestTextViewPasteOverASelectionOutsideTheTextIsUndoable(t *testing.T) {
+	tv := NewTextView("hello")
+	tv.Paste("1")
+	tv.Undo()
+	tv.SetSelection(Selection{0, 5, 0, 9})
+	if tv.HasSelection() {
+		t.Error("HasSelection is true for a selection that covers no text")
+	}
+	before := tv.Text().Get()
+	tv.Paste("X")
+	pasted := tv.Text().Get()
+	if pasted == before {
+		t.Fatalf("the paste changed nothing: %q", pasted)
+	}
+	tv.Redo()
+	if got := tv.Text().Get(); got != pasted {
+		t.Errorf("redo after the paste gave %q, want %q", got, pasted)
+	}
+	tv.Undo()
+	if got := tv.Text().Get(); got != before {
+		t.Errorf("undo gave %q, want %q", got, before)
 	}
 }
