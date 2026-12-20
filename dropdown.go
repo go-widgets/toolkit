@@ -203,12 +203,15 @@ func (d *DropDown) onKey(code string) {
 	}
 	switch code {
 	case "ArrowDown":
-		if sel := d.Selected().Get(); sel < len(d.Options)-1 {
-			d.Selected().Set(sel + 1)
+		last := len(d.Options) - 1
+		if sel := d.Selected().Get(); last >= 0 && sel != last {
+			d.Selected().Set(min(sel, last-1) + 1)
 		}
 		d.scrollSelectedIntoView()
 	case "ArrowUp":
-		if sel := d.Selected().Get(); sel > 0 {
+		// A selection left past the end (Options shrank) counts as standing just
+		// after the last option.
+		if sel := min(d.Selected().Get(), len(d.Options)); sel > 0 {
 			d.Selected().Set(sel - 1)
 		}
 		d.scrollSelectedIntoView()
