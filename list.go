@@ -762,6 +762,17 @@ func (l *ListBox) handleKey(ev Event) {
 	}
 }
 
+// anchorRow is the range anchor a Shift gesture starts from: Selected, held
+// inside the rows. After Items shrank, Selected can still be past the end, and a
+// range from there would be empty (or end past the rows); the last row takes its
+// place. -1 (no anchor) stays -1.
+//
+// ⛔ Only the two Shift callers clamp. SelectRange and SetSelection stay as they
+// are: a caller may preselect rows before it assigns Items.
+func (l *ListBox) anchorRow() int {
+	return min(l.Selected().Get(), l.itemCount()-1)
+}
+
 // extendSelection answers Shift + a movement key: it moves the extension's
 // other end by whatever that key means and reselects the range from the anchor
 // to there, scrolling the END into view.
@@ -775,7 +786,7 @@ func (l *ListBox) handleKey(ev Event) {
 // becomes the anchor, so the first Shift-ArrowDown selects rows 0 and 1 rather
 // than doing nothing.
 func (l *ListBox) extendSelection(code string) {
-	anchor := l.Selected().Get()
+	anchor := l.anchorRow()
 	if anchor < 0 {
 		if l.itemCount() <= 0 {
 			return
@@ -787,6 +798,10 @@ func (l *ListBox) extendSelection(code string) {
 	if end < 0 {
 		end = anchor
 	}
+	// Clamped like the anchor: Items may have shrunk in the middle of this
+	// extension, and rovingIndex reads an end past the last row as "after the
+	// last row".
+	end = min(end, l.itemCount()-1)
 	next, ok := rovingIndex(end, l.itemCount(), l.visibleRows(), code)
 	if !ok {
 		return
@@ -907,7 +922,7 @@ func (l *ListBox) onClick(ev Event) {
 	if l.MultiSelect {
 		switch {
 		case ev.Shift:
-			l.SelectRange(l.Selected().Get(), idx)
+			l.SelectRange(l.anchorRow(), idx)
 			// The mouse just placed the moving end: a Shift-arrow after a
 			// Shift-click continues from the clicked row, not from the anchor.
 			l.extendTo = idx
