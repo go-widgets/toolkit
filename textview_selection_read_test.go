@@ -2,11 +2,10 @@ package toolkit
 
 import "testing"
 
-// caretReader returns a TextView on text whose caret subscribers read the
-// selected text, the way a status bar showing "N selected" does. It returns the
-// number of reads too, so a test cannot pass because nothing was read.
-func caretReader(text string) (*TextView, *int) {
-	tv := NewTextView(text)
+// readSelectionOnCaretMoves makes every caret move of tv read the selected text,
+// the way a status bar showing "N selected" does. It returns the number of
+// reads, so a test cannot pass because nothing was read.
+func readSelectionOnCaretMoves(tv *TextView) *int {
 	reads := 0
 	read := func(int) {
 		reads++
@@ -14,7 +13,7 @@ func caretReader(text string) (*TextView, *int) {
 	}
 	tv.CursorLine().Subscribe(read)
 	tv.CursorCol().Subscribe(read)
-	return tv, &reads
+	return &reads
 }
 
 // TestTextViewCaretObserverReadsTheSelectionDuringAnEdit: an edit changes the
@@ -52,9 +51,9 @@ func TestTextViewCaretObserverReadsTheSelectionDuringAnEdit(t *testing.T) {
 			tv.SetSelection(Selection{1, 1, 1, 5})
 		}, func(tv *TextView) { tv.Redo() }, "h"},
 	} {
-		tv, reads := caretReader("hello\nworld")
+		tv := NewTextView("hello\nworld")
 		c.setup(tv)
-		*reads = 0
+		reads := readSelectionOnCaretMoves(tv)
 		mustNotPanic(t, c.name, func() { c.edit(tv) })
 		if *reads == 0 {
 			t.Errorf("%s: no caret subscriber ran, the case proves nothing", c.name)
