@@ -2235,6 +2235,17 @@ func (t *Table) beginEditCursor() bool {
 	return false
 }
 
+// anchorRow is the cursor row (Selected) as the anchor of a range extension: a
+// cursor left past the end by a Rows that shrank is clamped to the last row, so
+// a Shift gesture never selects a row that no longer exists. -1 ("nothing
+// selected") stays -1 for the caller to seed.
+//
+// ⛔ Only the two Shift callers clamp. SelectRowRange and SetRowSelection stay
+// as they are: a caller may preselect rows before it assigns Rows.
+func (t *Table) anchorRow() int {
+	return min(t.Selected().Get(), len(t.Rows)-1)
+}
+
 // extendRowSelection grows the multi-row selection by one row in the arrow's
 // direction and moves the lead cursor (Selected) onto the newly entered row,
 // keeping it visible -- the keyboard analogue of Shift+click's range extend.
@@ -2242,7 +2253,7 @@ func (t *Table) beginEditCursor() bool {
 // lost; a move already at the top/bottom edge simply re-selects the same row.
 // Only reached while MultiSelect is on and Rows is non-empty.
 func (t *Table) extendRowSelection(code string) {
-	anchor := t.Selected().Get()
+	anchor := t.anchorRow()
 	end := t.extendTo
 	if end < 0 {
 		end = max(anchor, 0)
@@ -2965,7 +2976,7 @@ func (t *Table) OnEvent(ev Event) {
 		}
 		switch {
 		case ev.Shift:
-			t.SelectRowRange(t.Selected().Get(), row)
+			t.SelectRowRange(t.anchorRow(), row)
 			// The mouse just placed the moving end: a Shift-arrow after a
 			// Shift-click continues from the clicked row, not from the anchor.
 			t.extendTo = row
