@@ -219,6 +219,63 @@ func TestVirtualListFieldAssignmentReportsDamage(t *testing.T) {
 	})
 }
 
+func TestVirtualGridFieldAssignmentReportsDamage(t *testing.T) {
+	type vg = *virtual.VirtualGrid[int]
+	// Each cell's shade depends on its index and item, and a margin is left
+	// unpainted, so a moved, resized or rebound cell shows.
+	shade := func(p painter.Painter, _ *toolkit.Theme, r toolkit.Rect, i int, item int) {
+		p.FillRect(toolkit.Rect{X: r.X + 1, Y: r.Y + 1, W: r.W - 2, H: r.H - 2},
+			toolkit.RGB(uint8(40+i*5), uint8(item*7), 90))
+	}
+	grid := func(render func(painter.Painter, *toolkit.Theme, toolkit.Rect, int, int)) func() vg {
+		return func() vg {
+			items := make([]int, 30)
+			for i := range items {
+				items[i] = i
+			}
+			g := virtual.NewVirtualGrid(mvvm.NewObservableList(items...), toolkit.Size{W: 20, H: 20}, render)
+			g.SetBounds(Rect{X: 10, Y: 10, W: 80, H: 50})
+			return g
+		}
+	}
+	hostIt := func(g vg) toolkit.Widget { return newBox(Rect{X: 0, Y: 0, W: 100, H: 80}, grey, g) }
+	run := func(t *testing.T, mk func() vg, same, change func(vg)) {
+		t.Helper()
+		assignedField(t, mk, hostIt, 100, 80, same, change)
+	}
+	t.Run("Model", func(t *testing.T) {
+		other := mvvm.NewObservableList(5, 9, 11)
+		run(t, grid(shade), keep(func(g vg) **mvvm.ObservableList[int] { return &g.Model }), func(g vg) { g.Model = other })
+	})
+	t.Run("ScrollOffset", func(t *testing.T) {
+		run(t, grid(shade), keep(func(g vg) *int { return &g.ScrollOffset }), func(g vg) { g.ScrollOffset = 33 })
+	})
+	t.Run("CellSize", func(t *testing.T) {
+		run(t, grid(shade), keep(func(g vg) *toolkit.Size { return &g.CellSize }), func(g vg) { g.CellSize = toolkit.Size{W: 26, H: 14} })
+	})
+	t.Run("Render", func(t *testing.T) {
+		// only nil <-> set is seen: replacing one func by another is the documented limit
+		run(t, grid(nil), keep(func(g vg) *func(painter.Painter, *toolkit.Theme, toolkit.Rect, int, int) { return &g.Render }),
+			func(g vg) { g.Render = shade })
+	})
+}
+
+// A grid rebound to another model follows that model from the next frame on,
+// and no longer the one it left.
+func TestVirtualGridReboundModelReportsItsChanges(t *testing.T) {
+	f := newGridFixture()
+	old, other := f.m, mvvm.NewObservableList(1, 2, 3)
+	root := newBox(Rect{X: 0, Y: 0, W: 100, H: 80}, grey, f.g)
+	quiet := scenetest.SelfReportOracle(t, root, 100, 80, nil, []func(){
+		func() { f.g.Model = other },
+		func() { other.Append(4) },
+		func() { old.Append(5) },
+	})
+	if quiet != 1 {
+		t.Errorf("%d of 3 steps were quiet, want 1: only the abandoned model's change", quiet)
+	}
+}
+
 // A widget that leaves a scene, is changed while away and joins another scene
 // (or the same one again), or is created with its fields already set, is painted
 // correctly in every case.

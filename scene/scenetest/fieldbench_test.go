@@ -13,6 +13,31 @@ import (
 	"github.com/go-widgets/toolkit/scene"
 )
 
+// BenchmarkIdleRenderManyGrids measures a frame in which nothing changed over n
+// VirtualGrid widgets: the cost of watching their fields.
+func BenchmarkIdleRenderManyGrids(b *testing.B) {
+	for _, n := range []int{20, 200} {
+		b.Run(fmt.Sprintf("grids=%d", n), func(b *testing.B) {
+			var kids []toolkit.Widget
+			for i := 0; i < n; i++ {
+				g, _ := newBigGrid(toolkit.Size{W: 18, H: 18}, Rect{X: 5, Y: 5 + i*19, W: 90, H: 18}, 10)
+				kids = append(kids, g)
+			}
+			root := newBox(Rect{X: 0, Y: 0, W: 100, H: 5 + n*19}, grey, kids...)
+			s := scene.New(root)
+			buf := make([]byte, 4*100*(5+n*19))
+			p := painter.NewPixelPainter(buf, 100, 5+n*19)
+			th := toolkit.DefaultLight()
+			s.Render(p, th)
+			b.ReportAllocs()
+			b.ResetTimer()
+			for i := 0; i < b.N; i++ {
+				s.Render(p, th)
+			}
+		})
+	}
+}
+
 // BenchmarkIdleRenderManyFields measures a frame in which nothing changed over
 // a tree of n Entry and n ListBox widgets: the cost of watching their fields.
 func BenchmarkIdleRenderManyFields(b *testing.B) {

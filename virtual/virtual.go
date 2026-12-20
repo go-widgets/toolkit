@@ -616,6 +616,7 @@ type VirtualGrid[T any] struct {
 
 	unsub      func()
 	subscribed *mvvm.ObservableList[T]
+	seen       gridFields[T] // public fields at the last CheckFields (fieldcheck.go)
 }
 
 var _ toolkit.Widget = (*VirtualGrid[int])(nil)
