@@ -387,12 +387,23 @@ func (t *TextView) clampSelectionToBuffer() {
 		return
 	}
 	t.selAnchorLine, t.selAnchorCol = t.clampedPos(t.selAnchorLine, t.selAnchorCol)
-	s := t.Selection().Get()
+	t.Selection().Set(t.clampedSel(t.Selection().Get()))
+}
+
+// clampedSel returns the part of s that exists in the buffer, its start before
+// its end; the zero Selection when the buffer has no line.
+//
+// Whoever slices the lines by the selection reads it through here. An edit
+// changes the lines, then moves the caret, which notifies subscribers, and only
+// its sync clamps the stored selection: until then the stored one may name text
+// that is gone. SetSelection also stores whatever the host gives it.
+func (t *TextView) clampedSel(s Selection) Selection {
+	if len(t.lines) == 0 {
+		return Selection{}
+	}
 	sl, sc := t.clampedPos(s.StartLine, s.StartCol)
 	el, ec := t.clampedPos(s.EndLine, s.EndCol)
-	if c := (Selection{sl, sc, el, ec}); c != s {
-		t.Selection().Set(c)
-	}
+	return SelectionRange(sl, sc, el, ec)
 }
 
 // clampedPos returns (line, col) pinned to a position that exists in the buffer.

@@ -107,9 +107,10 @@ func DeleteSelection(lines []string, sel Selection) []string {
 // characters.
 func (t *TextView) HasSelection() bool { return !t.Selection().Get().IsEmpty() }
 
-// SelectionText returns the selected substring, or "".
+// SelectionText returns the selected substring, or "". A selection that reaches
+// outside the text gives the part inside it.
 func (t *TextView) SelectionText() string {
-	return SelectionText(t.lines, t.Selection().Get())
+	return SelectionText(t.lines, t.clampedSel(t.Selection().Get()))
 }
 
 // ClearSelection collapses the selection to (CursorLine, CursorCol).
@@ -129,15 +130,17 @@ func (t *TextView) SelectAll() {
 		return
 	}
 	last := []rune(t.lines[n-1])
-	t.Selection().Set(Selection{0, 0, n - 1, len(last)})
+	// The selection last: a subscriber of any of the three may replace the text,
+	// and nothing here may then put the caret back past the new one.
 	t.CursorLine().Set(n - 1)
 	t.CursorCol().Set(len(last))
+	t.Selection().Set(t.clampedSel(Selection{0, 0, n - 1, len(last)}))
 }
 
 // DeleteSelection removes the selected text + parks the cursor at
 // the deletion point. No-op when the selection is empty.
 func (t *TextView) DeleteSelection() {
-	sel := t.Selection().Get()
+	sel := t.clampedSel(t.Selection().Get())
 	if sel.IsEmpty() || t.Disabled().Get() {
 		return
 	}
