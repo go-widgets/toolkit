@@ -140,13 +140,14 @@ func (t *TextView) ReplaceInput(start, end int, text string) {
 			return
 		}
 	}
-	t.settleCaret() // Undo must not bring back a caret outside the text
 	b0, b1, s0 := resolve(t.InputText(), start, end, t.selectionOrMark)
 	if b0 == b1 && text == "" {
 		return
 	}
 	if !t.marked {
 		t.pushUndo()
+		// OnHistory may have replaced the text: the offsets are read in the new one.
+		b0, b1, s0 = resolve(t.InputText(), start, end, t.selectionOrMark)
 	}
 	t.splice(b0, b1, text, s0+textinput.Len(text))
 	t.scrollCaretIntoView()
@@ -161,13 +162,14 @@ func (t *TextView) SetMarkedInput(text string, selStart, selEnd, replStart, repl
 	if t.Disabled().Get() || t.ann.open { // a composition is not previewed in the panel: its commit is typed
 		return
 	}
-	t.settleCaret() // Undo must not bring back a caret outside the text
 	b0, b1, s0 := resolve(t.InputText(), replStart, replEnd, t.selectionOrMark)
 	if !t.marked {
 		if b0 == b1 && text == "" {
 			return // nothing to mark, nothing to undo
 		}
 		t.pushUndo()
+		// OnHistory may have replaced the text: the offsets are read in the new one.
+		b0, b1, s0 = resolve(t.InputText(), replStart, replEnd, t.selectionOrMark)
 	}
 	n := textinput.Len(text)
 	t.splice(b0, b1, text, s0+n)
