@@ -34,6 +34,25 @@ type DamageReporter interface {
 	DamageSink() DamageSink
 }
 
+// FieldChecker is an optional interface for a [DamageReporter] whose PUBLIC
+// FIELDS change how it looks: assigning `entry.Placeholder = "x"` runs no widget
+// code, so nothing could report it. A scene host calls CheckFields once per
+// frame, before it paints, for every widget it hosts; the widget compares the
+// appearance-affecting fields with the copy it kept at the previous call and
+// calls MarkDirty when one differs. The first call only records the baseline.
+//
+// CheckFields must not allocate in the steady state and must be cheap: it runs
+// on every frame for every hosted widget. Like [DamageSink] it is for the UI
+// thread only. It adds no obligation to [DamageReporter], which is unchanged.
+//
+// Limits of the comparison, which an implementation documents for its fields:
+// a slice field is compared by length and first-element address, so writing an
+// element in place is NOT seen; a func field is compared only against nil, so
+// replacing one func by another is NOT seen. In both cases the caller calls
+// MarkDirty. A child of a composite that the scene cannot reach through
+// Children() is not polled either: the composite must poll it itself.
+type FieldChecker interface{ CheckFields() }
+
 // Damager is embedded by a widget to report its own damage. Its zero value is
 // "not hosted": MarkDirty and MarkDirtyRect are then one nil check, with no
 // allocation, so a widget used outside a damage-aware host pays nothing.

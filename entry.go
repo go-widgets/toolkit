@@ -74,6 +74,9 @@ type Entry struct {
 	// stroke (an IME preview), so the next caret change reports the whole field.
 	caret      Rect
 	caretKnown bool
+
+	// seen is the public fields as of the previous CheckFields (fieldcheck.go).
+	seen entryFields
 }
 
 // entryPadX is the left inset in LOGICAL pixels between the field border and the

@@ -158,6 +158,9 @@ type ListBox struct {
 
 	// sbDrag tracks an in-progress drag of the vertical scrollbar thumb.
 	sbDrag scrollDrag
+
+	// seen is the public fields as of the previous CheckFields (fieldcheck.go).
+	seen listFields
 }
 
 // NewListBox builds a ListBox containing items. Selected starts at
@@ -1080,6 +1083,7 @@ func (l *ListBox) moveItem(from, to int) int {
 	out = append(out, item)
 	out = append(out, rest[target:]...)
 	l.Items = out
+	l.noteItems() // the drop reports its own damage
 	return target
 }
 
