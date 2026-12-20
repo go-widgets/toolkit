@@ -88,7 +88,41 @@ func (c *CardList[T]) CheckFields() {
 	}
 }
 
+// gridFields is the copy of the public fields VirtualGrid.Draw reads, kept at
+// the previous [VirtualGrid.CheckFields]. Render is kept as nil-ness.
+type gridFields[T any] struct {
+	model        *mvvm.ObservableList[T]
+	cellSize     toolkit.Size
+	scrollOffset int
+	hasRender    bool
+	known        bool // false until the first CheckFields has recorded a baseline
+}
+
+// CheckFields implements [toolkit.FieldChecker]: it reports the whole grid as
+// damaged when Model, CellSize, ScrollOffset, or the nil-ness of Render changed
+// since the previous call. The first call only records the baseline, and an idle
+// frame allocates nothing.
+//
+// Limits: Render is compared only against nil, so replacing it by another func
+// is NOT seen; call MarkDirty. A direct write to ScrollOffset or CellSize is
+// painted, but it does not move the item the grid keeps in place when the model
+// changes: prefer ScrollTo, which does.
+func (g *VirtualGrid[T]) CheckFields() {
+	cur := gridFields[T]{
+		model: g.Model, cellSize: g.CellSize, scrollOffset: g.ScrollOffset,
+		hasRender: g.Render != nil, known: true,
+	}
+	if g.seen != cur { // compare first: an idle frame writes nothing
+		first := !g.seen.known
+		g.seen = cur
+		if !first {
+			g.MarkDirty()
+		}
+	}
+}
+
 var (
 	_ toolkit.FieldChecker = (*VirtualList[int])(nil)
 	_ toolkit.FieldChecker = (*CardList[int])(nil)
+	_ toolkit.FieldChecker = (*VirtualGrid[int])(nil)
 )

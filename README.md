@@ -439,8 +439,8 @@ calling `Scene.Invalidate`:
 - **`scene/scenetest.SelfReportOracle`**: a test helper that replays a script of
   model changes without ever calling `Invalidate` and fails when the
   incrementally repainted framebuffer differs from a full `Draw`.
-- **Assigning a public field** of `Entry`, `ListBox` or `virtual.VirtualList`
-  (`entry.Placeholder = "x"`, `list.Items = items`, `RowHeight`, `MultiSelect`,
+- **Assigning a public field** of `Entry`, `ListBox`, `virtual.VirtualList` or
+  `virtual.VirtualGrid` (`entry.Placeholder = "x"`, `list.Items = items`, `RowHeight`, `MultiSelect`,
   `Model`, `ScrollOffset`, the focus ring...) is noticed too: the optional
   `toolkit.FieldChecker` interface lets the scene call `CheckFields()` once per
   frame, before painting, and the widget reports itself when a field differs from
@@ -503,9 +503,12 @@ calling `Scene.Invalidate`:
   offset inside it is clamped to its new height) and damages the whole list.
 - **`virtual.VirtualGrid`** reports its own damage too: scrolling through
   `ScrollTo`/`ScrollBy`/`ScrollByRows` or the wheel, and every model change
-  (replacing one item damages only its cell). Writing the exported
-  `ScrollOffset`, `CellSize`, `Model` or `Render` fields directly does not
-  report: call `MarkDirty()` afterwards (tracked in #672). It has no built-in
+  (replacing one item damages only its cell). Assigning `ScrollOffset`,
+  `CellSize` or `Model`, or setting or clearing `Render`, repaints the grid as
+  well (through `CheckFields()`, see above); swapping one `Render` func for
+  another still needs `MarkDirty()`. Prefer `ScrollTo` to writing
+  `ScrollOffset`: only `ScrollTo` also moves the item the grid keeps in place
+  when the model changes. It has no built-in
   selection or hover; a host that keeps either calls `MarkCellDirty(i)` for the
   cell it left and the cell it reached (`CellRect(i)` gives the local rectangle).
 - **`CodeEditor`** reports the rest of its own damage: match highlights, the
