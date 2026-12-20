@@ -242,7 +242,7 @@ func TestInputMethodEditReplacesTheSelectionOfACaretOutsideTheText(t *testing.T)
 		}{
 			{-5, Selection{0, 0, 0, 2}, 2, "x\ncd", 1},
 			{99, Selection{0, 2, 1, 1}, 4, "abxd", 3},
-			{99, Selection{0, 0, 0, 2}, 0, "x\ncd", 1}, // the caret at the end
+			{99, Selection{0, 0, 0, 2}, 0, "x\ncd", 1},  // the caret at the end
 			{0, Selection{-5, -5, 0, 2}, 2, "x\ncd", 1}, // the selection starts outside the text
 		} {
 			t.Run(fmt.Sprintf("%s/%d/%v", name, tc.caret, tc.sel), func(t *testing.T) {
