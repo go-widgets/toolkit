@@ -281,12 +281,10 @@ func blitReduced(p painter.Painter, dst, clip Rect, src []byte, srcW, srcH int) 
 }
 
 // unPremul divides a premultiplied channel by its alpha, rounded half up and
-// capped at 255 (rounding in the premultiplied value can push it past).
+// capped at 255 (rounding in the premultiplied value can push it past). The
+// caller never passes 0; max keeps the division defined all the same.
 func unPremul(v uint8, a int) uint8 {
-	if a == 0 {
-		return 0
-	}
-	return uint8(min(255, (int(v)*255+a/2)/a))
+	return uint8(min(255, (int(v)*255+a/2)/max(a, 1)))
 }
 
 // sampleNearest fills buf, dstW*dstH pixels, with one source pixel per
