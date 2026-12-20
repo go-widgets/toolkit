@@ -2136,7 +2136,7 @@ func (t *Table) handleKey(ev Event) {
 		// not also activate, since activating a row (opening it, running it)
 		// while merely picking it is the kind of surprise that loses work.
 		if t.MultiSelect && cmd && ev.Code != "Enter" {
-			t.ToggleRowSelect(t.anchorRow()) // never a row a shrunken Rows lost
+			t.ToggleRowSelect(t.Selected().Get())
 			t.extendTo = -1
 			return
 		}

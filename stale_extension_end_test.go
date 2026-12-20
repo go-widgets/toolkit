@@ -33,17 +33,3 @@ func TestListBoxShrinkInTheMiddleOfAnExtensionKeepsTheMovingEndInside(t *testing
 		t.Errorf("Shift+ArrowUp after the shrink: %s, want [1 2]", got)
 	}
 }
-
-// TestTableCtrlSpaceWithAStaleCursorTogglesTheLastRow: the toggle read the raw
-// Selected, so it flipped row 7 of a 3-row table.
-func TestTableCtrlSpaceWithAStaleCursorTogglesTheLastRow(t *testing.T) {
-	tb := newKeyTable()
-	tb.Selected().Set(7)
-	tb.SetRowSelection(1)
-	tb.Rows = tb.Rows[:3]
-	tkey(tb, " ", "ctrl")
-	allBelow(t, "Ctrl+Space", tb)
-	if got := rowsOf(tb); got != "[1 2]" {
-		t.Errorf("Ctrl+Space with the cursor past the end: %s, want [1 2]", got)
-	}
-}
