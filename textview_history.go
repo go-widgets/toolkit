@@ -71,6 +71,21 @@ type HistoryDelegate struct {
 	CanUndo, CanRedo func() bool
 }
 
+// missing names the first function d lacks, or "" when it has all four.
+func (d *HistoryDelegate) missing() string {
+	switch {
+	case d.Undo == nil:
+		return "Undo"
+	case d.Redo == nil:
+		return "Redo"
+	case d.CanUndo == nil:
+		return "CanUndo"
+	case d.CanRedo == nil:
+		return "CanRedo"
+	}
+	return ""
+}
+
 // SetHistoryDelegate hands undo and redo to d, or takes them back when d is nil.
 //
 // Ctrl+Z, Ctrl+Y, Ctrl+Shift+Z, [TextView.Undo], [TextView.Redo], CanUndo and
@@ -82,7 +97,16 @@ type HistoryDelegate struct {
 // local user's own edits, and only those.
 //
 // The snapshot history is kept as it was and comes back when d is nil.
+//
+// It panics, naming the field, when d lacks one of its four functions: the
+// mistake is in this call, not in the first Ctrl+Z that would need it. The view
+// is then left as it was.
 func (t *TextView) SetHistoryDelegate(d *HistoryDelegate) {
+	if d != nil {
+		if missing := d.missing(); missing != "" {
+			panic("toolkit: TextView.SetHistoryDelegate: HistoryDelegate." + missing + " is nil")
+		}
+	}
 	t.hist = d
 	t.historyChanged(false)
 }

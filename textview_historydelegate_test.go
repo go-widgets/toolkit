@@ -64,6 +64,51 @@ func TestHistoryDelegateOwnsUndoAndRedo(t *testing.T) {
 	tv.Disabled().Set(false)
 }
 
+// A delegate that lacks a function is refused by the call that installs it, by
+// name, and the view keeps the delegate and the history it had (toolkit#594).
+func TestHistoryDelegateWithoutAFunctionIsRefused(t *testing.T) {
+	for _, tc := range []struct {
+		field string
+		drop  func(*HistoryDelegate)
+	}{
+		{"Undo", func(d *HistoryDelegate) { d.Undo = nil }},
+		{"Redo", func(d *HistoryDelegate) { d.Redo = nil }},
+		{"CanUndo", func(d *HistoryDelegate) { d.CanUndo = nil }},
+		{"CanRedo", func(d *HistoryDelegate) { d.CanRedo = nil }},
+	} {
+		t.Run(tc.field, func(t *testing.T) {
+			complete := func(undo func()) *HistoryDelegate {
+				yes := func() bool { return true }
+				return &HistoryDelegate{Undo: undo, Redo: func() {}, CanUndo: yes, CanRedo: yes}
+			}
+			tv := NewTextView("")
+			undone, announced := 0, 0
+			tv.SetHistoryDelegate(complete(func() { undone++ }))
+			tv.OnHistory = func(bool) { announced++ }
+
+			bad := complete(func() {})
+			tc.drop(bad)
+			func() {
+				defer func() {
+					want := "toolkit: TextView.SetHistoryDelegate: HistoryDelegate." + tc.field + " is nil"
+					if got := recover(); got != want {
+						t.Errorf("recovered %v, want %q", got, want)
+					}
+				}()
+				tv.SetHistoryDelegate(bad)
+			}()
+
+			if announced != 0 {
+				t.Errorf("a refused delegate was announced %d times", announced)
+			}
+			tv.OnEvent(Event{Kind: EventKeyDown, Code: "Ctrl+Z"})
+			if undone != 1 {
+				t.Errorf("Ctrl+Z reached the delegate in place %d times, want 1", undone)
+			}
+		})
+	}
+}
+
 // Control: without a delegate the editor behaves as before, and taking the
 // delegate back returns to the snapshot history it left untouched.
 func TestHistoryDelegateRemovedRestoresSnapshots(t *testing.T) {
