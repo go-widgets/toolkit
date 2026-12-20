@@ -824,10 +824,14 @@ func (g *VirtualGrid[T]) VisibleRange() (first, count int) {
 // insert/remove at or above it, then restores the offset to the row the same
 // item now lands on (preserving the sub-row remainder). A Reset scrolls to the
 // top. When the grid has no usable geometry yet the offset is simply left to be
-// clamped on the next read.
+// clamped on the next read, unless the model is now empty: the item it pointed
+// at is gone, so the grid goes back to the top.
 func (g *VirtualGrid[T]) onChange(ev mvvm.ListEvent[T]) {
 	c := g.cols()
 	ch := g.CellSize.H
+	if g.modelLen() == 0 {
+		g.anchor, g.ScrollOffset = 0, 0
+	}
 	if c <= 0 || ch <= 0 {
 		return
 	}
