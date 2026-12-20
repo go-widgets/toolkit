@@ -334,6 +334,7 @@ func (t *TextView) sync() {
 	t.rev++
 	t.marked = false // any edit ends a composition; SetMarkedInput re-marks after
 	t.reanchorAnnotations()
+	t.clampSelectionToBuffer()
 	t.refreshPreferredHeight()
 	t.Text().Set(strings.Join(t.lines, "\n"))
 	// A Text() created by the line above holds the new value already, so its
@@ -354,6 +355,9 @@ func (t *TextView) adopt(s string) {
 		t.lines = strings.Split(s, "\n")
 	}
 	t.reanchorAnnotations()
+	// The selection first: moving the caret notifies its subscribers, and one
+	// that reads SelectionText must not see a selection past the new text.
+	t.clampSelectionToBuffer()
 	t.clampCursorToBuffer()
 	t.refreshPreferredHeight()
 }
@@ -370,6 +374,39 @@ func (t *TextView) clampCursorToBuffer() {
 	}
 	t.CursorLine().Set(cl)
 	t.clampCol()
+}
+
+// clampSelectionToBuffer pulls the selection and the mouse anchor back inside
+// the buffer after it was replaced or edited under them. Both are (line, rune
+// column) positions, so a SetText to a shorter text left them past the end and
+// SelectionText / DeleteSelection sliced past the line. Every path that replaces
+// the buffer ends in sync or adopt, which is why the clamp lives here and not in
+// each gesture that reads the anchor (minimap press, mouse drag).
+func (t *TextView) clampSelectionToBuffer() {
+	if len(t.lines) == 0 {
+		return
+	}
+	t.selAnchorLine, t.selAnchorCol = t.clampedPos(t.selAnchorLine, t.selAnchorCol)
+	s := t.Selection().Get()
+	sl, sc := t.clampedPos(s.StartLine, s.StartCol)
+	el, ec := t.clampedPos(s.EndLine, s.EndCol)
+	if c := (Selection{sl, sc, el, ec}); c != s {
+		t.Selection().Set(c)
+	}
+}
+
+// clampedPos returns (line, col) pinned to a position that exists in the buffer.
+//
+// A line past the end goes to the END of the last line, not to its old column on
+// it: two ends in document order must stay in order, and (0,5)-(1,0) clamped
+// column by column onto a 2-rune last line came out as (0,2)-(0,0).
+func (t *TextView) clampedPos(line, col int) (int, int) {
+	last := len(t.lines) - 1
+	if line > last {
+		return last, len([]rune(t.lines[last]))
+	}
+	line = max(0, line)
+	return line, max(0, min(col, len([]rune(t.lines[line]))))
 }
 
 // maxUndo caps the undo history so a long editing session can't grow
@@ -484,6 +521,8 @@ func (t *TextView) SetText(s string) {
 	} else {
 		t.lines = strings.Split(s, "\n")
 	}
+	// Before the caret moves: its subscribers may read the selection.
+	t.clampSelectionToBuffer()
 	t.CursorLine().Set(0)
 	t.CursorCol().Set(0)
 	t.sync()

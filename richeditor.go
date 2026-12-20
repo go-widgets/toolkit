@@ -609,7 +609,7 @@ func (e *RichEditor) OnEvent(ev Event) {
 		lay := e.buildLayout(e.theme())
 		pos := e.posAtLocal(lay, ev.X, ev.Y)
 		e.Caret().Set(pos)
-		e.Selection().Set(normalizeSel(DocSelection{Start: e.anchor, End: pos}))
+		e.Selection().Set(normalizeSel(DocSelection{Start: e.anchorPos(), End: pos}))
 	case EventScroll:
 		e.scrollBy(ev.Delta * (e.baseFont().Height() + reLineGap()))
 	case EventKeyDown:
@@ -618,6 +618,7 @@ func (e *RichEditor) OnEvent(ev Event) {
 		if ev.Code == "" {
 			return
 		}
+		e.settle()
 		if e.HasSelection() {
 			e.DeleteSelection()
 		}
@@ -628,6 +629,7 @@ func (e *RichEditor) OnEvent(ev Event) {
 
 // handleKey runs keyboard navigation, selection extension and editing.
 func (e *RichEditor) handleKey(ev Event) {
+	e.settle()
 	switch ev.Code {
 	case "ArrowLeft":
 		e.moveCaret(e.posLeft(), ev.Shift)
@@ -672,12 +674,17 @@ func (e *RichEditor) handleKey(ev Event) {
 	}
 }
 
+// anchorPos is the anchor pulled back onto a cell of the current document: a
+// host that replaced Doc() with a shorter one left the stored (block, offset)
+// past the end, and a range built from it named blocks that no longer exist.
+func (e *RichEditor) anchorPos() DocPos { return clampPosIn(e.docValue(), e.anchor) }
+
 // moveCaret sets the caret to pos, either extending the selection from the anchor
 // (shift held) or collapsing it and re-anchoring.
 func (e *RichEditor) moveCaret(pos DocPos, shift bool) {
 	if shift {
 		e.Caret().Set(pos)
-		e.Selection().Set(normalizeSel(DocSelection{Start: e.anchor, End: pos}))
+		e.Selection().Set(normalizeSel(DocSelection{Start: e.anchorPos(), End: pos}))
 	} else {
 		e.Caret().Set(pos)
 		e.anchor = pos
