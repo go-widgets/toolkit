@@ -127,7 +127,9 @@ func (t *TextView) ClearSelection() {
 // the cursor.
 func (t *TextView) SetSelection(sel Selection) { t.Selection().Set(sel) }
 
-// SelectAll selects the entire buffer + parks the cursor at its end.
+// SelectAll selects the entire buffer + parks the cursor at its end. When a
+// caret subscriber replaces the text meanwhile, the selection still covers the
+// new text, but the caret may stay on an earlier line of it.
 func (t *TextView) SelectAll() {
 	n := len(t.lines)
 	if n == 0 {

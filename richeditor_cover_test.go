@@ -5,6 +5,7 @@
 package toolkit
 
 import (
+	"reflect"
 	"testing"
 
 	"github.com/go-richdoc/richdoc"
@@ -68,9 +69,8 @@ func TestClickBelowContentPicksNearest(t *testing.T) {
 
 func TestInvalidCaretOperationsAreSafe(t *testing.T) {
 	// Driving every command from an out-of-range caret must not panic and must
-	// leave the document intact (exercises the defensive guards).
+	// leave the blocks of the document intact (exercises the defensive guards).
 	e := newSample()
-	before := richdoc.PlainText(e.docValue())
 	e.Caret().Set(DocPos{99, 0})
 	for _, code := range []string{"ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown", "Home", "End"} {
 		e.OnEvent(Event{Kind: EventKeyDown, Code: code})
@@ -97,8 +97,12 @@ func TestInvalidCaretOperationsAreSafe(t *testing.T) {
 	e.SetBlockType(BlockH1)
 	e.ToggleList(false)
 	e.InsertText("z")
-	if richdoc.PlainText(e.docValue()) != before {
-		t.Errorf("invalid-caret ops mutated the document: %q -> %q", before, richdoc.PlainText(e.docValue()))
+	// The whole document, so that a style or a block type counts too. splitBlock
+	// opens a paragraph at the end; nothing else may change anything.
+	want := newSample().docValue()
+	want.Blocks = append(want.Blocks, richdoc.Paragraph{})
+	if got := e.docValue(); !reflect.DeepEqual(got, want) {
+		t.Errorf("document after the invalid-caret ops = %+v, want %+v", got, want)
 	}
 }
 

@@ -420,6 +420,23 @@ func (t *TextView) clampedPos(line, col int) (int, int) {
 	return line, max(0, min(col, len([]rune(t.lines[line]))))
 }
 
+// settleCaret puts the caret on a position that exists in the buffer, giving a
+// buffer without a line (a zero TextView) its first one. Every path that edits or
+// navigates from the caret runs it first: CursorLine and CursorCol are the
+// host's to set, so the caret it finds may be anywhere.
+func (t *TextView) settleCaret() {
+	if len(t.lines) == 0 {
+		t.lines = []string{""}
+		t.colsOK = false
+		t.MarkDirty() // the gutter numbers the new line
+	}
+	l, c := t.clampedPos(t.CursorLine().Get(), t.CursorCol().Get())
+	t.CursorLine().Set(l)
+	// That notified, and a subscriber may have replaced the text.
+	_, c = t.clampedPos(t.CursorLine().Get(), c)
+	t.CursorCol().Set(c)
+}
+
 // maxUndo caps the undo history so a long editing session can't grow
 // the snapshot stack without bound.
 const maxUndo = 200
@@ -865,6 +882,7 @@ func (t *TextView) onEvent(ev Event) {
 
 // handleKey runs the per-key navigation + delete operations.
 func (t *TextView) handleKey(code string) {
+	t.settleCaret()
 	cl, cc := t.CursorLine().Get(), t.CursorCol().Get()
 	switch code {
 	case "Backspace":
@@ -913,6 +931,7 @@ func (t *TextView) insertText(s string) {
 	if s == "" {
 		return
 	}
+	t.settleCaret()
 	for _, ch := range s {
 		if ch == '\n' {
 			t.splitLine()

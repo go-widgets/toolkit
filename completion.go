@@ -206,6 +206,7 @@ func (c *CodeEditor) openOrRefreshCompletion() {
 		c.closeCompletion()
 		return
 	}
+	c.settleCaret()
 	word, start := c.currentWord()
 	filtered := filterCompletions(c.CompletionSource(c.lines, c.CursorLine().Get(), c.CursorCol().Get()), word)
 	if len(filtered) == 0 {
@@ -311,7 +312,14 @@ func (c *CodeEditor) scrollCompletion(delta int) {
 // [compWordStart, CursorCol) with its InsertText (or Label) — places the caret
 // at the "$0" marker if present else after the inserted text, and closes the
 // popup. A no-op on an empty list.
+//
+// The host may have moved the caret, replaced the text or set the selection
+// since the popup opened, so all three are settled first and the word is the one
+// before the caret as it is now.
 func (c *CodeEditor) acceptCompletion() {
+	c.settleCaret()
+	_, c.compWordStart = c.currentWord()
+	c.clampCompSel()
 	if len(c.compItems) == 0 {
 		c.closeCompletion()
 		return
