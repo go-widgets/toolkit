@@ -58,6 +58,27 @@ func TestCommandPaletteArrowAfterCommandsEmptied(t *testing.T) {
 	}
 }
 
+// An arrow on an emptied list also resets the scroll, so commands that come back
+// before the next Draw show the selected first row.
+func TestCommandPaletteArrowOnEmptiedListResetsScroll(t *testing.T) {
+	cmds := make([]PaletteCommand, 40)
+	for i, label := range staleOptions(len(cmds)) {
+		cmds[i] = PaletteCommand{Label: label}
+	}
+	c := NewCommandPalette(cmds)
+	c.Open()
+	c.SetSelected(len(cmds) - 1)
+	if c.scroll == 0 {
+		t.Fatal("setup: the last command needs a scrolled list")
+	}
+	c.Commands = nil
+	c.OnEvent(Event{Kind: EventKeyDown, Code: "ArrowUp"})
+	c.Commands = cmds
+	if c.selected != 0 || c.scroll != 0 {
+		t.Errorf("selected, scroll = %d, %d, want 0, 0", c.selected, c.scroll)
+	}
+}
+
 // After Options shrank the last row is the one shown highlighted, so ArrowUp
 // leaves it at the first press and ArrowDown stays on it.
 func TestComboBoxArrowAfterOptionsShrank(t *testing.T) {
