@@ -266,7 +266,7 @@ func TestAnEditContinuesFromTheCaretTheHostMoved(t *testing.T) {
 				tv.CursorCol().Set(99)
 			}
 		})
-		tv.Paste("x")
+		mustNotPanic(t, "paste", func() { tv.Paste("x") })
 		checkTextAndCaret(t, tv, "abcklx", 0, 6)
 	})
 	for name, tc := range map[string]struct {
