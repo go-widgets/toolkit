@@ -6,6 +6,7 @@ package toolkit
 
 import (
 	"image"
+	"slices"
 
 	// The codec-free half of go-images: importing the root package would link
 	// every image decoder through their init-time registration.
@@ -184,10 +185,7 @@ func (t *Thumbnail) drawNearest(p painter.Painter, dst Rect) {
 		return
 	}
 	n := dst.W * dst.H * 4
-	if cap(t.nearBuf) < n {
-		t.nearBuf = make([]byte, n)
-	}
-	t.nearBuf = t.nearBuf[:n]
+	t.nearBuf = slices.Grow(t.nearBuf[:0], n)[:n]
 	sampleNearest(t.nearBuf, dst.W, dst.H, t.Pixels, t.IW, t.IH)
 	blitImage(p, dst, dst, t.nearBuf, dst.W, dst.H)
 }
