@@ -205,7 +205,9 @@ func (e *RichEditor) deleteForward() {
 // DeleteSelection removes the selected range and parks the caret at its start.
 // No-op on an empty selection.
 func (e *RichEditor) DeleteSelection() {
-	sel := normalizeSel(e.Selection().Get())
+	cur := e.Selection().Get()
+	d := e.docValue()
+	sel := normalizeSel(DocSelection{Start: clampPosIn(d, cur.Start), End: clampPosIn(d, cur.End)})
 	if sel.IsEmpty() {
 		return
 	}
