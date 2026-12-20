@@ -226,6 +226,39 @@ func TestInputMethodEditAfterOnHistoryReplacesTheText(t *testing.T) {
 	}
 }
 
+// "Here" is the selection, also when the caret that stands at its start is outside
+// the text.
+func TestInputMethodEditReplacesTheSelectionOfACaretOutsideTheText(t *testing.T) {
+	for name, do := range map[string]func(*TextView){
+		"commit":      func(tv *TextView) { tv.ReplaceInput(-1, -1, "x") },
+		"composition": func(tv *TextView) { tv.SetMarkedInput("x", 1, 1, -1, -1) },
+	} {
+		for _, tc := range []struct {
+			caret  int
+			sel    Selection
+			anchor int
+			text   string
+			col    int
+		}{
+			{-5, Selection{0, 0, 0, 2}, 2, "x\ncd", 1},
+			{99, Selection{0, 2, 1, 1}, 4, "abxd", 3},
+			{99, Selection{0, 0, 0, 2}, 0, "x\ncd", 1}, // the caret at the end
+		} {
+			t.Run(fmt.Sprintf("%s/%d/%v", name, tc.caret, tc.sel), func(t *testing.T) {
+				tv := NewTextView("ab\ncd")
+				tv.SetSelection(tc.sel)
+				tv.CursorLine().Set(0)
+				tv.CursorCol().Set(tc.caret)
+				if a, _ := tv.InputSelection(); a != tc.anchor {
+					t.Errorf("anchor = %d, want %d", a, tc.anchor)
+				}
+				do(tv)
+				checkTextAndCaret(t, tv, tc.text, 0, tc.col)
+			})
+		}
+	}
+}
+
 // Settling the line notifies; a subscriber that shortens the text then must not
 // leave the column outside the new line.
 func TestSettlingTheCaretSurvivesASubscriberThatReplacesTheText(t *testing.T) {

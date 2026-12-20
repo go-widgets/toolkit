@@ -26,16 +26,18 @@ func (t *TextView) InputRevision() uint64 { return t.rev }
 // the anchor is the other end of the selection (anchor == focus is a caret).
 func (t *TextView) InputSelection() (anchor, focus int) {
 	text := t.InputText()
-	cl, cc := t.CursorLine().Get(), t.CursorCol().Get()
-	focus = textinput.Offset(text, cl, cc)
+	focus = textinput.Offset(text, t.CursorLine().Get(), t.CursorCol().Get())
 	sel := t.Selection().Get()
 	if sel.IsEmpty() {
 		return focus, focus
 	}
-	if sel.StartLine == cl && sel.StartCol == cc {
-		return textinput.Offset(text, sel.EndLine, sel.EndCol), focus
+	// Compared as offsets: a caret the host put outside the text is at the start of
+	// the selection when the place it stands for is.
+	anchor = textinput.Offset(text, sel.StartLine, sel.StartCol)
+	if anchor == focus {
+		anchor = textinput.Offset(text, sel.EndLine, sel.EndCol)
 	}
-	return textinput.Offset(text, sel.StartLine, sel.StartCol), focus
+	return anchor, focus
 }
 
 // InputMarked is the marked (composition) range, or (-1, -1) without one.
