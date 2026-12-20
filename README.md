@@ -447,7 +447,7 @@ calling `Scene.Invalidate`:
   the copy it kept at the previous call (the very first call a widget ever gets
   only records the copy; it is not repeated when the widget is later moved or
   re-hosted). It allocates nothing when nothing changed, but it is not free: an
-  idle frame costs about 5-6 ns per polled widget (about +28 to +43 % on a tree of
+  idle frame costs roughly 4-6 ns per polled widget (about +28 to +43 % on a tree of
   Entry and ListBox widgets, measured). Limits: a slice is
   compared by length and first-element address, so replacing, growing or
   emptying it is seen but writing an element in place is not, and neither is
@@ -457,13 +457,16 @@ calling `Scene.Invalidate`:
   or clearing it is seen but swapping one func for another is not; `Font` and
   `VirtualList.RowHeight` are not compared (`InvalidateHeights()` reports the
   latter). `MarkDirty()` is the answer to each. A child of a composite that is
-  not exposed through `Children()` is not polled. `virtual.CardList` inherits
-  the check for the `VirtualList` fields only: its own `Selected`, `Dimmed`,
-  `CardRender`, `FetchingTop/Bottom` and `TopLabel/BottomLabel` are not compared
-  (assign them, then call `MarkDirty()`). A selection change made by its own click
-  and key handlers reports itself with no call. With `CacheKey` set, the key must
-  also cover `Selected`, `Dimmed` and what `CardRender` paints (the `CacheKey`
-  contract); `MarkDirty()` alone then shows the change. Assigning
+  not exposed through `Children()` is not polled. `virtual.CardList` runs the
+  `VirtualList` check and adds its own: `Selected`, `FetchingTop/Bottom`,
+  `TopLabel/BottomLabel` and whether `Dimmed` and `CardRender` are nil are
+  compared (a selection change made by its own click and key handlers reports
+  itself and is not reported twice). `Dimmed` and `CardRender` are compared
+  against nil only, so swapping one func for another needs `MarkDirty()`. With
+  `CacheKey` set, the key must also cover `Selected`, `Dimmed` and what
+  `CardRender` paints (the `CacheKey` contract); `MarkDirty()` alone then shows
+  the change. The pull-to-fetch spinners now repaint as they turn: `Tick` reports
+  the spinner of each active strip, and nothing else. Assigning
   `VirtualList.CacheBackground` also drops the cached row tiles, so the new
   colour is painted.
 - **`ListBox`** now reports its own damage: selection, scroll, focus and the
