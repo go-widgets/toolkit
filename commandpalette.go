@@ -82,8 +82,11 @@ func (c *CommandPalette) SetSelected(i int) {
 // MoveSelection shifts the selection by delta (negative = up, positive = down)
 // within the filtered list, clamped at both ends (no wraparound), matching the
 // ArrowUp/ArrowDown behaviour.
+//
+// A selection left past the end (Commands shrank under it) highlights no row, so
+// it counts as standing just after the last one: a move up lands on the last row.
 func (c *CommandPalette) MoveSelection(delta int) {
-	c.selected += delta
+	c.selected = min(c.selected, len(c.filtered())) + delta
 	c.clampSelected()
 }
 
@@ -344,15 +347,9 @@ func (c *CommandPalette) onKey(code string) {
 			c.clampSelected()
 		}
 	case "ArrowDown":
-		if n := len(c.filtered()); c.selected < n-1 {
-			c.selected++
-		}
-		c.scrollSelectedIntoView()
+		c.MoveSelection(1)
 	case "ArrowUp":
-		if c.selected > 0 {
-			c.selected--
-		}
-		c.scrollSelectedIntoView()
+		c.MoveSelection(-1)
 	case "Enter":
 		c.activate()
 	case "Escape":
