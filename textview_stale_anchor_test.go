@@ -198,3 +198,18 @@ func TestTextViewCaretObserverReadingTheSelectionDoesNotPanic(t *testing.T) {
 		})
 	}
 }
+
+// TestTextViewClampedPosOnBothSidesOfTheLastLine pins the value, not just the
+// absence of a panic: a removed line maps to the END of the last line, a
+// position on the last line keeps its column.
+func TestTextViewClampedPosOnBothSidesOfTheLastLine(t *testing.T) {
+	tv := NewTextView(staleAnchorText())
+	tv.SetText("ab\ncde")
+	for _, c := range []struct{ l, c, wl, wc int }{
+		{2, 0, 1, 3}, {9, 1, 1, 3}, {1, 1, 1, 1}, {1, 9, 1, 3}, {0, 9, 0, 2}, {-1, 1, 0, 1},
+	} {
+		if l, col := tv.clampedPos(c.l, c.c); l != c.wl || col != c.wc {
+			t.Errorf("clampedPos(%d,%d) = %d,%d want %d,%d", c.l, c.c, l, col, c.wl, c.wc)
+		}
+	}
+}
