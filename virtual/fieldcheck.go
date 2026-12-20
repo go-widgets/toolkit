@@ -104,9 +104,11 @@ type gridFields[T any] struct {
 // frame allocates nothing.
 //
 // Limits: Render is compared only against nil, so replacing it by another func
-// is NOT seen; call MarkDirty. A direct write to ScrollOffset or CellSize is
-// painted, but it does not move the item the grid keeps in place when the model
-// changes: prefer ScrollTo, which does.
+// is NOT seen; call MarkDirty. A direct write to Model, ScrollOffset or CellSize
+// is painted, but it does not move the item the grid keeps in place when the
+// model changes, so the view can jump at the next model change. Only ScrollTo
+// moves it: call ScrollTo instead of writing ScrollOffset, and after assigning
+// Model or CellSize.
 func (g *VirtualGrid[T]) CheckFields() {
 	cur := gridFields[T]{
 		model: g.Model, cellSize: g.CellSize, scrollOffset: g.ScrollOffset,

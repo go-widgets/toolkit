@@ -506,9 +506,10 @@ calling `Scene.Invalidate`:
   (replacing one item damages only its cell). Assigning `ScrollOffset`,
   `CellSize` or `Model`, or setting or clearing `Render`, repaints the grid as
   well (through `CheckFields()`, see above); swapping one `Render` func for
-  another still needs `MarkDirty()`. Prefer `ScrollTo` to writing
-  `ScrollOffset`: only `ScrollTo` also moves the item the grid keeps in place
-  when the model changes. It has no built-in
+  another still needs `MarkDirty()`. Call `ScrollTo` instead of writing
+  `ScrollOffset`, and after assigning `Model` or `CellSize`: a direct write does
+  not move the item the grid keeps in place, so the view can jump at the next
+  model change. It has no built-in
   selection or hover; a host that keeps either calls `MarkCellDirty(i)` for the
   cell it left and the cell it reached (`CellRect(i)` gives the local rectangle).
 - **`CodeEditor`** reports the rest of its own damage: match highlights, the
