@@ -122,6 +122,44 @@ func TestCaretOutsideTheTextIsSettledByTheNextKey(t *testing.T) {
 	}
 }
 
+// Undo goes back to the settled caret, not to the one outside the text.
+func TestUndoDoesNotBringBackACaretOutsideTheText(t *testing.T) {
+	for name, do := range map[string]func(*TextView){
+		"type":  typed("x"),
+		"paste": func(tv *TextView) { tv.Paste("x") },
+		"paste over a selection": func(tv *TextView) {
+			tv.SetSelection(Selection{0, 0, 0, 1})
+			tv.Paste("x")
+		},
+		"Enter": keyDown("Enter"),
+	} {
+		t.Run(name, func(t *testing.T) {
+			tv := NewTextView("ab")
+			tv.CursorCol().Set(99)
+			do(tv)
+			if tv.Text().Get() == "ab" {
+				t.Fatal("the edit did nothing")
+			}
+			tv.Undo()
+			checkTextAndCaret(t, tv, "ab", 0, 2)
+		})
+	}
+	for name, do := range map[string]func(*TextView){
+		"zero, type":  typed("x"),
+		"zero, paste": func(tv *TextView) { tv.Paste("x") },
+	} {
+		t.Run(name, func(t *testing.T) {
+			tv := &TextView{}
+			do(tv)
+			tv.Undo()
+			checkTextAndCaret(t, tv, "", 0, 0)
+			if len(tv.lines) != 1 {
+				t.Errorf("%d lines after undo, want 1", len(tv.lines))
+			}
+		})
+	}
+}
+
 // Settling the line notifies; a subscriber that shortens the text then must not
 // leave the column outside the new line.
 func TestSettlingTheCaretSurvivesASubscriberThatReplacesTheText(t *testing.T) {

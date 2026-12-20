@@ -198,6 +198,7 @@ func (t *TextView) Paste(text string) {
 	if t.Disabled().Get() {
 		return
 	}
+	t.settleCaret()
 	if t.HasSelection() {
 		// DeleteSelection pushes undo; insertText below joins it into
 		// the same step (no separate push).

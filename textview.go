@@ -421,9 +421,10 @@ func (t *TextView) clampedPos(line, col int) (int, int) {
 }
 
 // settleCaret puts the caret on a position that exists in the buffer, giving a
-// buffer without a line (a zero TextView) its first one. Every path that edits or
-// navigates from the caret runs it first: CursorLine and CursorCol are the
-// host's to set, so the caret it finds may be anywhere.
+// buffer without a line (a zero TextView) its first one. CursorLine and CursorCol
+// are the host's to set, so the caret may be anywhere: keys, typing, Paste and the
+// completion popup run this before they read the caret, and before they record an
+// undo step, which would otherwise bring the bad caret back.
 func (t *TextView) settleCaret() {
 	if len(t.lines) == 0 {
 		t.lines = []string{""}
@@ -861,6 +862,7 @@ func (t *TextView) onEvent(ev Event) {
 		// the commit result — clear the preview BEFORE inserting so
 		// the buffer + display stay consistent.
 		t.composition = ""
+		t.settleCaret()
 		if ev.Code != "" {
 			t.pushUndo()
 		}
@@ -925,12 +927,12 @@ func (t *TextView) handleKey(code string) {
 	}
 }
 
-// insertText inserts s at the cursor; "\n" inside s splits lines.
+// insertText inserts s at the cursor, which the caller has settled; "\n" inside s
+// splits lines.
 func (t *TextView) insertText(s string) {
 	if s == "" {
 		return
 	}
-	t.settleCaret()
 	for _, ch := range s {
 		if ch == '\n' {
 			t.splitLine()
