@@ -432,6 +432,9 @@ func (v *VirtualList[T]) onChange(ev mvvm.ListEvent[T]) {
 		if ev.Index <= top {
 			top += ev.Count
 		}
+		if v.modelLen() == ev.Count {
+			top, rem = 0, 0 // the list was empty: no row to keep in place
+		}
 	case mvvm.ListRemove:
 		switch {
 		case ev.Index+ev.Count <= top:
@@ -842,6 +845,9 @@ func (g *VirtualGrid[T]) onChange(ev mvvm.ListEvent[T]) {
 	case mvvm.ListInsert:
 		if ev.Index <= a {
 			a += ev.Count
+		}
+		if g.modelLen() == ev.Count {
+			a, rem = 0, 0 // the grid was empty: no cell to keep in place
 		}
 	case mvvm.ListRemove:
 		switch {
