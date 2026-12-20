@@ -261,12 +261,23 @@ func (c *CardList[T]) OnEvent(ev toolkit.Event) {
 		c.onKey(ev)
 	case toolkit.EventClick:
 		if row := c.rowAtLocal(ev.Y); row >= 0 {
-			c.Selected = row
+			c.setSelected(row)
 			if c.OnSelect != nil {
 				c.OnSelect(row)
 			}
 		}
 	}
+}
+
+// setSelected moves the selection cursor and reports the damage of the move.
+// A move to the row that is already selected changes nothing and reports
+// nothing. With CacheKey set, the key must cover Selected (see CacheKey).
+func (c *CardList[T]) setSelected(row int) {
+	if row == c.Selected {
+		return
+	}
+	c.Selected = row
+	c.MarkDirty()
 }
 
 // onKey moves the selection cursor (arrows / page / home / end, keeping it in
@@ -282,7 +293,7 @@ func (c *CardList[T]) onKey(ev toolkit.Event) {
 	if ns, ok := selectMove(c.Selected, n, c.pageRows(), ev.Code); ok {
 		// Rows that no longer exist are not a distance the user navigated.
 		old := min(c.Selected, n)
-		c.Selected = ns
+		c.setSelected(ns)
 		if c.OnSelect != nil {
 			c.OnSelect(ns)
 		}

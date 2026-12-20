@@ -439,6 +439,33 @@ calling `Scene.Invalidate`:
 - **`scene/scenetest.SelfReportOracle`**: a test helper that replays a script of
   model changes without ever calling `Invalidate` and fails when the
   incrementally repainted framebuffer differs from a full `Draw`.
+- **Assigning a public field** of `Entry`, `ListBox` or `virtual.VirtualList`
+  (`entry.Placeholder = "x"`, `list.Items = items`, `RowHeight`, `MultiSelect`,
+  `Model`, `ScrollOffset`, the focus ring...) is noticed too: the optional
+  `toolkit.FieldChecker` interface lets the scene call `CheckFields()` once per
+  frame, before painting, and the widget reports itself when a field differs from
+  the copy it kept at the previous call (the very first call a widget ever gets
+  only records the copy; it is not repeated when the widget is later moved or
+  re-hosted). It allocates nothing when nothing changed, but it is not free: an
+  idle frame costs about 5-6 ns per polled widget (about +28 to +43 % on a tree of
+  Entry and ListBox widgets, measured). Limits: a slice is
+  compared by length and first-element address, so replacing, growing or
+  emptying it is seen but writing an element in place is not, and neither is
+  `l.Items = append(l.Items[:0], ...)` at the same length (same backing array);
+  a func field
+  (`ItemRenderer`, `Render`, `CacheKey`) is compared only against nil, so setting
+  or clearing it is seen but swapping one func for another is not; `Font` and
+  `VirtualList.RowHeight` are not compared (`InvalidateHeights()` reports the
+  latter). `MarkDirty()` is the answer to each. A child of a composite that is
+  not exposed through `Children()` is not polled. `virtual.CardList` inherits
+  the check for the `VirtualList` fields only: its own `Selected`, `Dimmed`,
+  `CardRender`, `FetchingTop/Bottom` and `TopLabel/BottomLabel` are not compared
+  (assign them, then call `MarkDirty()`). A selection change made by its own click
+  and key handlers reports itself with no call. With `CacheKey` set, the key must
+  also cover `Selected`, `Dimmed` and what `CardRender` paints (the `CacheKey`
+  contract); `MarkDirty()` alone then shows the change. Assigning
+  `VirtualList.CacheBackground` also drops the cached row tiles, so the new
+  colour is painted.
 - **`ListBox`** now reports its own damage: selection, scroll, focus and the
   drag-and-drop indicator repaint without a caller-side `Invalidate`. An arrow
   key, a click or a multi-select edit that does not scroll damages only the rows

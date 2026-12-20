@@ -30,6 +30,11 @@ func (v *VirtualList[T]) drawRow(p painter.Painter, th *toolkit.Theme, r toolkit
 		v.Render(p, th, r, i, item)
 		return
 	}
+	if v.tileBG != v.CacheBackground {
+		// The tiles were filled with another colour and the key does not name it.
+		clear(v.rowCache)
+		v.tileBG = v.CacheBackground
+	}
 	key := v.CacheKey(i, item) + "|" + strconv.Itoa(r.W) + "x" + strconv.Itoa(r.H)
 	cr, ok := v.rowCache[key]
 	if !ok {

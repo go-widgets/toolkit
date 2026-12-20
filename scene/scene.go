@@ -143,6 +143,9 @@ type Node struct {
 	offX, offY int
 	// gen is the reconcile pass that last kept this node as a child.
 	gen uint32
+	// fields is W as a [toolkit.FieldChecker], resolved once in newNode; nil when
+	// W does not poll its public fields.
+	fields toolkit.FieldChecker
 }
 
 // Damage implements [toolkit.DamageSink]: the node mirroring a widget is the
@@ -274,6 +277,9 @@ func (s *Scene) newNode(w toolkit.Widget) *Node {
 	s.index[w] = n
 	if r, ok := w.(toolkit.DamageReporter); ok {
 		r.SetDamageSink(n)
+		// A widget's type never changes: resolve once, poll on every sync. Only a
+		// reporter can use it, since the check ends in MarkDirty.
+		n.fields, _ = w.(toolkit.FieldChecker)
 	}
 	return n
 }
@@ -520,6 +526,11 @@ func (s *Scene) sync() { s.syncNode(s.root) }
 
 // syncNode refreshes one node and returns its subtree bounding box.
 func (s *Scene) syncNode(n *Node) Rect {
+	if n.fields != nil {
+		// An assigned public field reports through the node's sink; flushReports
+		// turns it into damage later in this same Render.
+		n.fields.CheckFields()
+	}
 	n.rect = n.W.Bounds()
 	if n.rect != n.lastRect && !n.fresh {
 		// Moved or resized by a layout pass: both the vacated and the new area.
