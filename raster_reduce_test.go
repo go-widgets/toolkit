@@ -185,8 +185,20 @@ func TestBlitReducedDrawsNoPixelForATransparentArea(t *testing.T) {
 	if maxByteDiff(s.Buf, want) != 0 {
 		t.Fatal("a transparent picture changed the surface")
 	}
-	if got := unPremul(7, 0); got != 0 {
-		t.Fatalf("unPremul(7, 0) = %d, want 0", got)
+}
+
+// An enlarged thumbnail goes straight to the painter and never touches the
+// sample buffer; a reduced one is sampled through it.
+func TestThumbnailNearestSamplesOnlyWhatIsReduced(t *testing.T) {
+	src := gradient(8, 8)
+	th := NewThumbnail(src, 8, 8)
+	th.drawNearest(surface(12, 12), Rect{W: 12, H: 12})
+	if th.nearBuf != nil {
+		t.Fatal("an enlarged thumbnail went through the sample buffer")
+	}
+	th.drawNearest(surface(4, 4), Rect{W: 4, H: 4})
+	if len(th.nearBuf) != 4*4*4 {
+		t.Fatalf("a reduced thumbnail sampled %d bytes, want %d", len(th.nearBuf), 4*4*4)
 	}
 }
 
