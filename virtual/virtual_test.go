@@ -299,9 +299,49 @@ func benchScroll(b *testing.B, variable bool) {
 func BenchmarkScrollUniform(b *testing.B) { benchScroll(b, false) }
 func BenchmarkScrollFenwick(b *testing.B) { benchScroll(b, true) }
 
-// poisoned is a value no height sum can equal: a lookup that reads it answers
-// wrongly, whichever way it uses it.
-const poisoned = -1 << 40
+// poisoned is a value no height sum can equal: a lookup whose answer depends
+// on it answers wrongly. (A scan that merely reads it and then ignores it is
+// not caught here; TestVariableScrollFrameIsIndexed covers the frame.) It fits
+// an int on 32-bit targets.
+const poisoned = -1 << 30
+
+// TestVariableScrollFrameIsIndexed guards a scroll frame with variable heights
+// without a clock: row heights must not be read (so no scan from row 0 and no
+// index rebuild), the frame must allocate nothing, and answers must match an
+// untouched twin.
+func TestVariableScrollFrameIsIndexed(t *testing.T) {
+	calls := 0
+	h := func(i int) int { calls++; return 10 + (i%7)*3 }
+	mk := func() *VirtualList[int] {
+		v := NewVirtualList[int](mvvm.NewObservableList[int](intItems(100_000)...), h,
+			func(painter.Painter, *toolkit.Theme, toolkit.Rect, int, int) {})
+		v.SetBounds(toolkit.Rect{W: 300, H: 1000})
+		v.VisibleRange()
+		return v
+	}
+	ref, got := mk(), mk()
+	for i := range got.idx.heights {
+		got.idx.heights[i] = poisoned // a frame must not read a row height
+	}
+	ref.ScrollTo(ref.idx.total / 2)
+	got.ScrollTo(got.idx.total / 2)
+	calls = 0
+	for k := 0; k < 20; k++ {
+		ref.ScrollByRows(1)
+		got.ScrollByRows(1)
+		rf, rc := ref.VisibleRange()
+		gf, gc := got.VisibleRange()
+		if rf != gf || rc != gc {
+			t.Fatalf("frame %d: (%d,%d) want (%d,%d)", k, gf, gc, rf, rc)
+		}
+	}
+	if a := testing.AllocsPerRun(20, func() { got.ScrollByRows(1); got.VisibleRange() }); a != 0 {
+		t.Errorf("allocs = %v", a)
+	}
+	if calls != 0 {
+		t.Errorf("RowHeight calls = %d", calls)
+	}
+}
 
 // TestFenwickLookupReadsOnlyItsLogPath replaces a wall-clock ratio against the
 // uniform path (flaky under emulation). A lookup is O(log n) exactly when it
