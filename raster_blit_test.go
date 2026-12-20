@@ -383,10 +383,25 @@ func compareToAreaOracle(t *testing.T, got *painter.PixelPainter, r, dst Rect, s
 func TestWallpaperPaintsWhatItPaintedBeforeTheMigration(t *testing.T) {
 	// Sizes chosen so the image divides the bounds evenly in one case and not
 	// at all in the others: rounding is where a rewritten loop drifts.
+	//
+	// cover is where Fill puts the scaled picture when that REDUCES an axis, written
+	// out by hand from the rule (scale to cover the bounds, centre, round toward
+	// zero) and not computed by the formula the widget uses, so a slip in that
+	// formula cannot move the oracle with it. A zero cover marks a geometry that
+	// reduces nothing.
 	geoms := []struct {
 		iw, ih, bw, bh int
+		cover          Rect
 	}{
-		{6, 5, 20, 20}, {4, 4, 16, 16}, {7, 3, 20, 11}, {9, 9, 5, 5},
+		{6, 5, 20, 20, Rect{}}, {4, 4, 16, 16, Rect{}}, {7, 3, 20, 11, Rect{}},
+		// 9x9 into 5x5: scale 5/9 either way, the picture IS the bounds.
+		{9, 9, 5, 5, Rect{X: 0, Y: 0, W: 5, H: 5}},
+		// 20x10 into 8x8: the height decides (8/10), the width becomes 16 and is
+		// centred, 4 columns lost on each side.
+		{20, 10, 8, 8, Rect{X: -4, Y: 0, W: 16, H: 8}},
+		// 12x12 into 6x3: the width decides (6/12), the height becomes 6 and is
+		// centred, (3-6)/2 = -1.5 rounded toward zero.
+		{12, 12, 6, 3, Rect{X: 0, Y: -1, W: 6, H: 6}},
 	}
 	modes := []struct {
 		name string
@@ -413,16 +428,9 @@ func TestWallpaperPaintsWhatItPaintedBeforeTheMigration(t *testing.T) {
 				// axis the picture is the area mean, not a sample, so it is
 				// checked against the mean in float64 instead of a reference
 				// that never averaged.
-				if m.mode == WallpaperFill {
-					sw, sh := r.W, g.ih*r.W/g.iw
-					if sh < r.H {
-						sh, sw = r.H, g.iw*r.H/g.ih
-					}
-					if sw < g.iw || sh < g.ih {
-						dst := Rect{X: r.X + (r.W-sw)/2, Y: r.Y + (r.H-sh)/2, W: sw, H: sh}
-						compareToAreaOracle(t, got, r, dst, src, g.iw, g.ih)
-						return
-					}
+				if m.mode == WallpaperFill && g.cover.W > 0 {
+					compareToAreaOracle(t, got, r, g.cover, src, g.iw, g.ih)
+					return
 				}
 
 				// The reference covers the image only; the fallback beneath it

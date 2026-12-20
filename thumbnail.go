@@ -124,7 +124,20 @@ func NewThumbnail(pixels []byte, w, h int) *Thumbnail {
 
 // hasImage reports whether Pixels is a usable RGBA buffer for the source dims.
 func (t *Thumbnail) hasImage() bool {
-	return t.IW > 0 && t.IH > 0 && len(t.Pixels) >= t.IW*t.IH*4
+	return pixelsFit(t.Pixels, t.IW, t.IH)
+}
+
+// maxThumbPixels bounds the destination a thumbnail samples or averages into a
+// buffer of its own (64 MiB of RGBA); a cell larger than that paints no picture.
+const maxThumbPixels = 1 << 24
+
+// thumbBytes returns the byte size of the buffer a destination of dst needs, and
+// whether it is one a thumbnail makes.
+func thumbBytes(dst Rect) (int, bool) {
+	if dst.W <= 0 || dst.H <= 0 || dst.H > maxThumbPixels/dst.W {
+		return 0, false
+	}
+	return imageBytes(dst.W, dst.H)
 }
 
 // labelStrip is the height reserved at the bottom for the caption (0 when
@@ -184,7 +197,10 @@ func (t *Thumbnail) drawNearest(p painter.Painter, dst Rect) {
 		blitImage(p, dst, dst, t.Pixels, t.IW, t.IH)
 		return
 	}
-	n := dst.W * dst.H * 4
+	n, ok := thumbBytes(dst)
+	if !ok {
+		return
+	}
 	t.nearBuf = slices.Grow(t.nearBuf[:0], n)[:n]
 	sampleNearest(t.nearBuf, dst.W, dst.H, t.Pixels, t.IW, t.IH)
 	blitImage(p, dst, dst, t.nearBuf, dst.W, dst.H)
@@ -193,6 +209,9 @@ func (t *Thumbnail) drawNearest(p painter.Painter, dst Rect) {
 // drawArea blits the cached area downscale, computing it first if the source or
 // the destination size has changed since it was made.
 func (t *Thumbnail) drawArea(p painter.Painter, dst Rect) {
+	if _, ok := thumbBytes(dst); !ok {
+		return
+	}
 	if !t.areaValid(dst) {
 		t.buildArea(dst)
 	}

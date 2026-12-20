@@ -74,7 +74,7 @@ func NewWallpaperGradient(top, bottom RGBA) *Wallpaper {
 
 // hasImage reports whether Pixels is a usable RGBA buffer for the source dims.
 func (w *Wallpaper) hasImage() bool {
-	return w.IW > 0 && w.IH > 0 && len(w.Pixels) >= w.IW*w.IH*4
+	return pixelsFit(w.Pixels, w.IW, w.IH)
 }
 
 // HitTest returns false unless Interactive is set, so by default a full-cover

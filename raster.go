@@ -4,7 +4,12 @@
 
 package toolkit
 
-import "github.com/go-widgets/painter"
+import (
+	"math"
+	"sync"
+
+	"github.com/go-widgets/painter"
+)
 
 // fillRect paints (x, y, w, h) with c through the Painter p.
 // Coordinates may extend past the surface — the painter's own
@@ -194,11 +199,11 @@ func dimInk(theme *Theme) RGBA {
 // The capability is an optimisation, never a requirement: a back-end without it
 // gets the same picture, through the loop the widgets used to write where
 // nothing is reduced and through blitReduced where something is, so output is
-// identical either way (for a translucent reduced source, within the bound
-// blitReduced states). That equivalence is what TestBlitImageMatchesThePerPixelLoop
-// asserts byte for byte.
+// equivalent either way: byte for byte where the source is opaque or nothing is
+// reduced, and within the bound blitReduced states for a translucent reduced
+// source. TestBlitImageMatchesThePerPixelLoop asserts exactly that.
 func blitImage(p painter.Painter, dst, clip Rect, src []byte, srcW, srcH int) {
-	if srcW <= 0 || srcH <= 0 || dst.W <= 0 || dst.H <= 0 || len(src) < srcW*srcH*4 {
+	if srcW <= 0 || srcH <= 0 || dst.W <= 0 || dst.H <= 0 || !pixelsFit(src, srcW, srcH) {
 		return
 	}
 	if ip, ok := p.(painter.ImagePainter); ok {
@@ -222,21 +227,119 @@ func blitImage(p painter.Painter, dst, clip Rect, src []byte, srcW, srcH int) {
 		blitReduced(p, dst, clip, src, srcW, srcH)
 		return
 	}
-	for dy := 0; dy < dst.H; dy++ {
-		y := dst.Y + dy
-		if y < clip.Y || y >= clip.Y+clip.H {
-			continue
-		}
-		sy := dy * srcH / dst.H
-		for dx := 0; dx < dst.W; dx++ {
-			x := dst.X + dx
-			if x < clip.X || x >= clip.X+clip.W {
-				continue
-			}
-			o := (sy*srcW + dx*srcW/dst.W) * 4
-			putPixel(p, x, y, RGBA{R: src[o], G: src[o+1], B: src[o+2], A: src[o+3]})
+	xlo, xhi, ylo, yhi := visibleSpans(p, dst, clip)
+	for dy := ylo; dy < yhi; dy++ {
+		sy := mulDiv(dy, srcH, dst.H)
+		for dx := xlo; dx < xhi; dx++ {
+			o := (sy*srcW + mulDiv(dx, srcW, dst.W)) * 4
+			putPixel(p, dst.X+dx, dst.Y+dy, RGBA{R: src[o], G: src[o+1], B: src[o+2], A: src[o+3]})
 		}
 	}
+}
+
+// maxWalk bounds the destination pixels one blit of the fallback visits, and
+// maxSpan the length of one destination axis it accepts. Both are far above any
+// picture a window shows (a 16384 x 16384 surface is 2^28 pixels); they exist so
+// that an absurd rectangle costs a bounded amount of work and memory instead of
+// the product of its sides. Beyond maxWalk the top rows are drawn and the rest
+// is left out.
+const maxSpan = 1 << 24
+
+// maxWalk is a variable only so that a test can lower it.
+var maxWalk = 1 << 26
+
+// maxIntValue is the largest int, on every word size.
+const maxIntValue = int(^uint(0) >> 1)
+
+// imageBytes returns w*h*4 for a w x h RGBA picture, and whether it fits an
+// int: the multiplication cannot wrap, so a size that does not fit is refused
+// instead of read as a small, valid one.
+func imageBytes(w, h int) (int, bool) {
+	if w <= 0 || h <= 0 || h > maxIntValue/4/w {
+		return 0, false
+	}
+	return w * h * 4, true
+}
+
+// pixelsFit reports whether src holds a w x h RGBA picture.
+func pixelsFit(src []byte, w, h int) bool {
+	n, ok := imageBytes(w, h)
+	return ok && len(src) >= n
+}
+
+// mulDiv returns a*n/d. On a 32-bit int the product is taken in 64 bits, where a
+// source of 50000 pixels and a destination of 43000 would otherwise wrap; on a
+// 64-bit int the two conversions vanish and it is the plain expression.
+func mulDiv(a, n, d int) int {
+	return int(int64(a) * int64(n) / int64(d))
+}
+
+// visibleAxis returns the offsets [lo, hi) of an axis of length n, starting at
+// origin, whose coordinates lie in [c0, c0+cn). Computed in saturating 64-bit
+// arithmetic, so no extreme origin, length or clip can wrap; hi is also held to
+// the largest coordinate an int can name.
+func visibleAxis(origin, n, c0, cn int) (lo, hi int) {
+	o := int64(origin)
+	end := addSat(int64(c0), int64(cn))
+	l := max(0, subSat(int64(c0), o))
+	h := min(int64(n), subSat(end, o))
+	if o > 0 {
+		h = min(h, int64(maxIntValue)-o+1)
+	}
+	if h <= l {
+		return 0, 0
+	}
+	return int(l), int(h)
+}
+
+// addSat and subSat are a+b and a-b held to the int64 range instead of wrapping.
+func addSat(a, b int64) int64 {
+	if b > 0 && a > math.MaxInt64-b {
+		return math.MaxInt64
+	}
+	if b < 0 && a < math.MinInt64-b {
+		return math.MinInt64
+	}
+	return a + b
+}
+
+func subSat(a, b int64) int64 {
+	if b < 0 && a > math.MaxInt64+b {
+		return math.MaxInt64
+	}
+	if b > 0 && a < math.MinInt64+b {
+		return math.MinInt64
+	}
+	return a - b
+}
+
+// visibleSpans returns the offsets, within dst, of the part of dst that can show:
+// inside clip and, when it is certain what they mean, inside the surface.
+//
+// Coordinates here are LOGICAL: a back-end may translate them (painter.Translator,
+// as a scrolling view does) before they reach the surface, so Size() is the
+// surface's extent in the translated space only when no translation is in
+// force. A back-end that cannot translate has none, so there the surface bounds
+// the walk, exactly. One that can translate has its pixels clipped by its own
+// PutPixel, and only clip and the work bound apply.
+func visibleSpans(p painter.Painter, dst, clip Rect) (xlo, xhi, ylo, yhi int) {
+	xlo, xhi = visibleAxis(dst.X, dst.W, clip.X, clip.W)
+	ylo, yhi = visibleAxis(dst.Y, dst.H, clip.Y, clip.H)
+	if _, moves := p.(painter.Translator); !moves {
+		sw, sh := p.Size()
+		sxlo, sxhi := visibleAxis(dst.X, dst.W, 0, sw)
+		sylo, syhi := visibleAxis(dst.Y, dst.H, 0, sh)
+		xlo, xhi = max(xlo, sxlo), min(xhi, sxhi)
+		ylo, yhi = max(ylo, sylo), min(yhi, syhi)
+	}
+	if xhi <= xlo || yhi <= ylo {
+		return 0, 0, 0, 0
+	}
+	xhi = min(xhi, xlo+min(maxSpan, maxWalk))
+	if rows := maxWalk / (xhi - xlo); yhi-ylo > rows {
+		yhi = ylo + max(rows, 1)
+	}
+	return xlo, xhi, ylo, yhi
 }
 
 // blitReduced is the fallback for a picture shown smaller than it is on at
@@ -247,38 +350,67 @@ func blitImage(p painter.Painter, dst, clip Rect, src []byte, srcW, srcH int) {
 // into a scratch PixelPainter, then handing the pixels to p one by one. Writing
 // a second box filter here would be a second thing to keep equal to the first.
 //
-// Only the part of dst inside clip and inside the surface is rendered, so the
-// scratch is never larger than what is visible. An opaque source gives the
-// primitive's bytes exactly. A translucent pixel comes back from the scratch
-// premultiplied (the scratch starts empty, so blending over it multiplies the
-// colour by the alpha); it is divided out again, and the quotient is rounded,
-// which can move a composited channel by at most 2 from what the primitive
-// writes. A pixel whose averaged alpha rounds to 0 is not drawn, as there.
+// Only the visible part of dst (see visibleSpans) is rendered, in tiles of a
+// bounded size drawn into one pooled scratch, so neither the memory nor the work
+// follows the surface or the rectangle. A tile is exactly what the whole region
+// would hold at its place: the primitive's result for a pixel does not depend on
+// which window of the destination is asked for.
+//
+// An opaque source gives the primitive's bytes exactly. A translucent pixel
+// comes back from the scratch premultiplied (the scratch starts empty, so
+// blending over it multiplies the colour by the alpha); it is divided out again,
+// and the quotient is rounded, which can move a composited channel by at most 2
+// from what the primitive writes. A pixel whose averaged alpha rounds to 0 is
+// not drawn, as there. A destination longer than maxSpan on an axis is not drawn.
 func blitReduced(p painter.Painter, dst, clip Rect, src []byte, srcW, srcH int) {
-	sw, sh := p.Size()
-	x0, y0 := max(dst.X, clip.X, 0), max(dst.Y, clip.Y, 0)
-	x1 := min(dst.X+dst.W, clip.X+clip.W, sw)
-	y1 := min(dst.Y+dst.H, clip.Y+clip.H, sh)
-	// Nothing visible leaves w or h at 0, so the scratch is empty and no pixel
-	// is walked; no early return is needed.
-	w, h := max(0, x1-x0), max(0, y1-y0)
-	scratch := &painter.PixelPainter{Buf: make([]byte, w*h*4), Width: w, Height: h}
-	scratch.DrawImage(Rect{X: dst.X - x0, Y: dst.Y - y0, W: dst.W, H: dst.H}, src, srcW, srcH)
-	for y := 0; y < h; y++ {
-		for x := 0; x < w; x++ {
-			o := (y*w + x) * 4
-			a := int(scratch.Buf[o+3])
-			if a == 0 {
-				continue
+	if dst.W > maxSpan || dst.H > maxSpan {
+		return
+	}
+	xlo, xhi, ylo, yhi := visibleSpans(p, dst, clip)
+	if xhi <= xlo || yhi <= ylo {
+		return
+	}
+	tw := min(xhi-xlo, reducedTileW)
+	th := max(1, reducedTilePixels/tw)
+	bp := reducedScratch.Get().(*[]byte)
+	defer reducedScratch.Put(bp)
+	if need := tw * th * 4; cap(*bp) < need {
+		*bp = make([]byte, need)
+	}
+	for ty := ylo; ty < yhi; ty += th {
+		h := min(th, yhi-ty)
+		for tx := xlo; tx < xhi; tx += tw {
+			w := min(tw, xhi-tx)
+			buf := (*bp)[:w*h*4]
+			clear(buf)
+			scratch := &painter.PixelPainter{Buf: buf, Width: w, Height: h}
+			scratch.DrawImage(Rect{X: -tx, Y: -ty, W: dst.W, H: dst.H}, src, srcW, srcH)
+			for y := 0; y < h; y++ {
+				for x := 0; x < w; x++ {
+					o := (y*w + x) * 4
+					a := int(buf[o+3])
+					if a == 0 {
+						continue
+					}
+					c := RGBA{R: buf[o], G: buf[o+1], B: buf[o+2], A: uint8(a)}
+					if a != 0xFF {
+						c.R, c.G, c.B = unPremul(c.R, a), unPremul(c.G, a), unPremul(c.B, a)
+					}
+					putPixel(p, dst.X+tx+x, dst.Y+ty+y, c)
+				}
 			}
-			c := RGBA{R: scratch.Buf[o], G: scratch.Buf[o+1], B: scratch.Buf[o+2], A: uint8(a)}
-			if a != 0xFF {
-				c.R, c.G, c.B = unPremul(c.R, a), unPremul(c.G, a), unPremul(c.B, a)
-			}
-			putPixel(p, x0+x, y0+y, c)
 		}
 	}
 }
+
+// The tile one pass of blitReduced renders: at most reducedTileW columns and
+// reducedTilePixels pixels (256 KiB). Variables so a test can make them small
+// and cross tile borders with a small picture.
+var (
+	reducedTileW      = 4096
+	reducedTilePixels = 1 << 16
+	reducedScratch    = sync.Pool{New: func() any { b := make([]byte, 0, 4*reducedTilePixels); return &b }}
+)
 
 // unPremul divides a premultiplied channel by its alpha, rounded half up and
 // capped at 255 (rounding in the premultiplied value can push it past). The
@@ -292,9 +424,9 @@ func unPremul(v uint8, a int) uint8 {
 // widgets always used.
 func sampleNearest(buf []byte, dstW, dstH int, src []byte, srcW, srcH int) {
 	for y := 0; y < dstH; y++ {
-		row := (y * srcH / dstH) * srcW
+		row := mulDiv(y, srcH, dstH) * srcW
 		for x := 0; x < dstW; x++ {
-			s := (row + x*srcW/dstW) * 4
+			s := (row + mulDiv(x, srcW, dstW)) * 4
 			d := (y*dstW + x) * 4
 			copy(buf[d:d+4], src[s:s+4])
 		}
