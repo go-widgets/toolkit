@@ -225,9 +225,10 @@ func TestEditsSurviveAHostThatActsInTheMiddle(t *testing.T) {
 	for hook, install := range hooks {
 		for what, act := range acts {
 			for edit, do := range edits {
-				for _, at := range [][2]int{{0, 0}, {0, 6}, {1, 0}, {1, 4}} {
+				// From 99,99 the host acts while the caret is being settled.
+				for _, at := range [][2]int{{0, 0}, {0, 6}, {1, 0}, {1, 4}, {2, 0}, {99, 99}} {
 					t.Run(fmt.Sprintf("%s/%s/%s/%v", hook, what, edit, at), func(t *testing.T) {
-						tv := NewTextView("abcdef\nghijkl")
+						tv := NewTextView("abcdef\nghijkl\nmn")
 						tv.CursorLine().Set(at[0])
 						tv.CursorCol().Set(at[1])
 						done := false
@@ -280,7 +281,7 @@ func TestAnEditContinuesFromTheCaretTheHostMoved(t *testing.T) {
 			tv := NewTextView("ab\ncd")
 			tv.CursorCol().Set(1)
 			tv.OnHistory = func(bool) { tv.CursorLine().Set(99) }
-			tc.do(tv)
+			mustNotPanic(t, name, func() { tc.do(tv) })
 			checkTextAndCaret(t, tv, tc.text, tc.line, tc.col)
 		})
 	}
