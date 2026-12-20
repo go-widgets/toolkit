@@ -315,6 +315,10 @@ func (c *CardList[T]) pageRows() int {
 // (cur < 0) lands on the first row for an arrow, arrows step one card, pages
 // jump a viewport, Home/End go to the ends. The bool is false for a
 // non-navigation key (or an empty list), leaving the cursor untouched.
+//
+// A cursor left past the end (the model shrank under it) counts as standing
+// just after the last card, so a navigation key always returns an index in
+// [0, n) and OnSelect never receives one outside the model.
 func selectMove(cur, n, page int, code string) (int, bool) {
 	if n <= 0 {
 		return cur, false
@@ -324,20 +328,20 @@ func selectMove(cur, n, page int, code string) (int, bool) {
 		if cur < 0 {
 			return 0, true
 		}
-		return min(cur+1, n-1), true
+		return min(min(cur, n)+1, n-1), true
 	case "ArrowUp":
 		if cur < 0 {
 			return 0, true
 		}
-		return max(cur-1, 0), true
+		return max(min(cur, n)-1, 0), true
 	case "PageDown":
-		base := cur
+		base := min(cur, n)
 		if base < 0 {
 			base = 0
 		}
 		return min(base+page, n-1), true
 	case "PageUp":
-		base := cur
+		base := min(cur, n)
 		if base < 0 {
 			base = 0
 		}

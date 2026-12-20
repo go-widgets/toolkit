@@ -24,11 +24,14 @@ const scrollExtreme = 1 << 30
 // navigation key returns (cur, false), leaving the caller free to handle it
 // (Enter/Space activation, tree Left/Right, …). n <= 0 always returns
 // (cur, false): an empty list has nowhere for the cursor to go.
+//
+// A cursor left past the end (the list shrank under it) counts as standing just
+// after the last row, so a navigation key always returns an index in [0, n).
 func rovingIndex(cur, n, page int, code string) (int, bool) {
 	if n <= 0 {
 		return cur, false
 	}
-	base := cur
+	base := min(cur, n)
 	if base < 0 {
 		base = 0
 	}
@@ -37,12 +40,12 @@ func rovingIndex(cur, n, page int, code string) (int, bool) {
 		if cur < 0 {
 			return 0, true
 		}
-		return min(cur+1, n-1), true
+		return min(base+1, n-1), true
 	case "ArrowUp":
 		if cur < 0 {
 			return 0, true
 		}
-		return max(cur-1, 0), true
+		return max(base-1, 0), true
 	case "PageDown":
 		return min(base+page, n-1), true
 	case "PageUp":
