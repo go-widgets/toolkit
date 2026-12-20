@@ -31,11 +31,13 @@ func (t *TextView) InputSelection() (anchor, focus int) {
 	if sel.IsEmpty() {
 		return focus, focus
 	}
-	// Compared as offsets: a caret the host put outside the text is at the start of
-	// the selection when the place it stands for is.
+	// Both are read inside the text: a caret the host put outside it is at the start
+	// of the selection when the place it stands for is.
 	anchor = textinput.Offset(text, sel.StartLine, sel.StartCol)
-	if anchor == focus {
-		anchor = textinput.Offset(text, sel.EndLine, sel.EndCol)
+	cl, cc := textinput.LineCol(text, focus)
+	sel.StartLine, sel.StartCol = textinput.LineCol(text, anchor)
+	if sel.StartLine == cl && sel.StartCol == cc {
+		return textinput.Offset(text, sel.EndLine, sel.EndCol), focus
 	}
 	return anchor, focus
 }
