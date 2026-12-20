@@ -77,8 +77,8 @@ type CardState struct {
 //
 // CardList embeds *VirtualList[T], so ScrollTo / ScrollBy / ScrollByRows /
 // VisibleRange / Close / Bounds / SetBounds and the Model / RowHeight /
-// ScrollOffset fields are all reachable directly; it overrides only Draw and
-// OnEvent.
+// ScrollOffset fields are all reachable directly. It has its own Draw and
+// OnEvent, and reports the damage of its own fields and spinners.
 type CardList[T any] struct {
 	*VirtualList[T]
 

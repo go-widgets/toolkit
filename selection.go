@@ -127,7 +127,9 @@ func (t *TextView) ClearSelection() {
 // the cursor.
 func (t *TextView) SetSelection(sel Selection) { t.Selection().Set(sel) }
 
-// SelectAll selects the entire buffer + parks the cursor at its end.
+// SelectAll selects the entire buffer + parks the cursor at its end. When a
+// caret subscriber replaces the text meanwhile, the selection still covers the
+// new text, but the caret may stay on an earlier line of it.
 func (t *TextView) SelectAll() {
 	n := len(t.lines)
 	if n == 0 {
@@ -149,7 +151,9 @@ func (t *TextView) DeleteSelection() {
 	if sel.IsEmpty() || t.Disabled().Get() {
 		return
 	}
+	t.settleCaret() // Undo must not bring back a caret outside the text
 	t.pushUndo()
+	sel = t.clampedSel(sel) // both ran host code, which may have replaced the text
 	t.lines = DeleteSelection(t.lines, sel)
 	t.CursorLine().Set(sel.StartLine)
 	t.CursorCol().Set(sel.StartCol)
@@ -196,6 +200,7 @@ func (t *TextView) Paste(text string) {
 	if t.Disabled().Get() {
 		return
 	}
+	t.settleCaret()
 	if t.HasSelection() {
 		// DeleteSelection pushes undo; insertText below joins it into
 		// the same step (no separate push).

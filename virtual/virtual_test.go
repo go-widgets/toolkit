@@ -301,14 +301,13 @@ func BenchmarkScrollFenwick(b *testing.B) { benchScroll(b, true) }
 
 // poisoned is a value no height sum can equal: a lookup whose answer depends
 // on it answers wrongly. (A scan that merely reads it and then ignores it is
-// not caught here; TestVariableScrollFrameIsIndexed covers the frame.) It fits
-// an int on 32-bit targets.
+// not caught.) It fits an int on 32-bit targets.
 const poisoned = -1 << 30
 
 // TestVariableScrollFrameIsIndexed guards a scroll frame with variable heights
-// without a clock: row heights must not be read (so no scan from row 0 and no
-// index rebuild), the frame must allocate nothing, and answers must match an
-// untouched twin.
+// without a clock: no answer may depend on the stored row heights (so none comes
+// from a scan of them), RowHeight must not be called, the frame must allocate
+// nothing, and answers must match an untouched twin.
 func TestVariableScrollFrameIsIndexed(t *testing.T) {
 	calls := 0
 	h := func(i int) int { calls++; return 10 + (i%7)*3 }
@@ -321,7 +320,7 @@ func TestVariableScrollFrameIsIndexed(t *testing.T) {
 	}
 	ref, got := mk(), mk()
 	for i := range got.idx.heights {
-		got.idx.heights[i] = poisoned // a frame must not read a row height
+		got.idx.heights[i] = poisoned // a frame's answer must not depend on a row height
 	}
 	ref.ScrollTo(ref.idx.total / 2)
 	got.ScrollTo(got.idx.total / 2)

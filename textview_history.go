@@ -117,6 +117,7 @@ func (t *TextView) ReplaceText(s string) {
 	if s == t.Text().Get() {
 		return
 	}
+	t.settleCaret() // Undo must not bring back a caret outside the text
 	t.pushUndo()
 	t.SetText(s)
 }

@@ -89,10 +89,13 @@ func TestCardListTickRepaintsTheSpinner(t *testing.T) {
 	}
 }
 
-// In lists so small that the strip is the whole list and the dots overshoot the
-// spinner square, every tick still leaves the frame equal to a full repaint.
+// In lists narrower or shorter than a strip's spinner needs, every tick still
+// leaves the frame equal to a full repaint.
 func TestCardListTickAtTinySizes(t *testing.T) {
-	for _, b := range []Rect{{X: 10, Y: 10, W: 10, H: 10}, {X: 10, Y: 10, W: 12, H: 40}, {X: 10, Y: 10, W: 40, H: 11}} {
+	for _, b := range []Rect{
+		{X: 10, Y: 10, W: 10, H: 10}, {X: 10, Y: 10, W: 12, H: 40}, {X: 10, Y: 10, W: 40, H: 11},
+		{X: 10, Y: 10, W: 20, H: 40}, {X: 10, Y: 10, W: 21, H: 40}, {X: 10, Y: 10, W: 22, H: 40}, {X: 10, Y: 10, W: 23, H: 40},
+	} {
 		for _, top := range []bool{true, false} {
 			t.Run(fmt.Sprintf("%v/top=%v", b, top), func(t *testing.T) {
 				c, _ := cardsIn(false)
