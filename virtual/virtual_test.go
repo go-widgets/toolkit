@@ -809,8 +809,8 @@ func TestVirtualGridColsAndGuards(t *testing.T) {
 		func(painter.Painter, *toolkit.Theme, toolkit.Rect, int, int) {})
 
 	// no bounds yet → cols 0, contentHeight 0, VisibleRange (0,0).
-	if g.cols() != 0 || g.contentHeight() != 0 {
-		t.Fatalf("no-bounds cols/content = %d/%d", g.cols(), g.contentHeight())
+	if g.cols() != 0 || g.contentHeight(g.modelLen()) != 0 {
+		t.Fatalf("no-bounds cols/content = %d/%d", g.cols(), g.contentHeight(g.modelLen()))
 	}
 	if fv, cnt := g.VisibleRange(); fv != 0 || cnt != 0 {
 		t.Fatalf("no-bounds VisibleRange = (%d,%d)", fv, cnt)

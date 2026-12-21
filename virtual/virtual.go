@@ -350,6 +350,20 @@ func (v *VirtualList[T]) clampOffset(off int) int {
 	return off
 }
 
+// SetBounds positions the list and, with non-empty bounds, clamps the exported
+// ScrollOffset to the new viewport, so a host that reads it agrees with Draw.
+// Bounds with no area keep the offset (its range is unknowable there). Drawing already
+// clamps on every read, so the write-back reports no damage. A VirtualList keeps
+// no cached anchor (every model change reads the offset), so a direct write to
+// ScrollOffset needs no resync.
+func (v *VirtualList[T]) SetBounds(r toolkit.Rect) {
+	v.Base.SetBounds(r)
+	if r.W > 0 && r.H > 0 {
+		v.ensure()
+		v.ScrollOffset = v.clampOffset(v.ScrollOffset)
+	}
+}
+
 // ScrollTo sets the pixel scroll offset, clamped to the valid range.
 func (v *VirtualList[T]) ScrollTo(offset int) {
 	v.ensure()
@@ -616,6 +630,11 @@ type VirtualGrid[T any] struct {
 	// each model change, so a run of small inserts above the viewport
 	// accumulates correctly instead of quantising away sub-row shifts.
 	anchor int
+	// anchorOff and anchorCell are the ScrollOffset and CellSize the anchor was
+	// computed from. A host may write either field directly; when they differ
+	// the anchor is stale and is resynced before it is consulted.
+	anchorOff  int
+	anchorCell toolkit.Size
 
 	unsub      func()
 	subscribed *mvvm.ObservableList[T]
@@ -684,10 +703,10 @@ func (g *VirtualGrid[T]) cols() int {
 	return c
 }
 
-// contentHeight is the total pixel height of all cell rows at the current
-// column count.
-func (g *VirtualGrid[T]) contentHeight() int {
-	n := g.modelLen()
+// contentHeight is the total pixel height of the cell rows of a model of n
+// items at the current column count. n is a parameter, not modelLen(), so
+// onChange can ask about the length before the change.
+func (g *VirtualGrid[T]) contentHeight(n int) int {
 	c := g.cols()
 	if c <= 0 || g.CellSize.H <= 0 || n == 0 {
 		return 0
@@ -696,12 +715,12 @@ func (g *VirtualGrid[T]) contentHeight() int {
 	return rows * g.CellSize.H
 }
 
-// clampOffset clamps off to [0, contentHeight-viewportHeight].
-func (g *VirtualGrid[T]) clampOffset(off int) int {
+// clampOffset clamps off to [0, contentHeight(n)-viewportHeight].
+func (g *VirtualGrid[T]) clampOffset(off, n int) int {
 	if off < 0 {
 		return 0
 	}
-	m := g.contentHeight() - g.Bounds().H
+	m := g.contentHeight(n) - g.Bounds().H
 	if m < 0 {
 		m = 0
 	}
@@ -713,32 +732,47 @@ func (g *VirtualGrid[T]) clampOffset(off int) int {
 
 // SetBounds positions the grid and resyncs the anchor, since a width change
 // reflows the columns (and so changes which item sits at the top-left).
+//
+// With non-empty bounds the exported ScrollOffset is also clamped, so a host
+// that reads it (a hover hit-test) agrees with what Draw and CellRect use. An
+// empty grid cannot say what the valid range is (its content height is 0), so
+// it keeps the offset: clamping there would lose the position for good. The
+// write-back does not change what is drawn (Draw clamps on every read), so it
+// reports no damage.
 func (g *VirtualGrid[T]) SetBounds(r toolkit.Rect) {
 	g.Base.SetBounds(r)
-	g.syncAnchor()
+	if r.W > 0 && r.H > 0 {
+		g.ScrollOffset = g.clampOffset(g.ScrollOffset, g.modelLen())
+	}
+	g.syncAnchor(g.modelLen())
 }
 
-// syncAnchor recomputes the anchored top-left item from the current offset. It
-// runs on user-driven scrolls (and bounds changes) — never on a model change,
-// where the anchor is shifted instead, so small mutations accumulate exactly.
-func (g *VirtualGrid[T]) syncAnchor() {
+// syncAnchor recomputes the anchored top-left item from the current offset,
+// for a model of n items. It runs on user-driven scrolls (and bounds changes)
+// with n = modelLen(); on a model change the anchor is shifted instead, so
+// small mutations accumulate exactly — except after a direct write to
+// ScrollOffset or CellSize, which onChange resyncs against the length the
+// host's offset was written for, the one before the change.
+func (g *VirtualGrid[T]) syncAnchor(n int) {
+	g.anchorOff = g.ScrollOffset
+	g.anchorCell = g.CellSize
 	c := g.cols()
 	ch := g.CellSize.H
 	if c <= 0 || ch <= 0 {
 		g.anchor = 0
 		return
 	}
-	g.anchor = (g.clampOffset(g.ScrollOffset) / ch) * c
+	g.anchor = (g.clampOffset(g.ScrollOffset, n) / ch) * c
 }
 
 // ScrollTo sets the pixel scroll offset, clamped to the valid range, and
 // resyncs the anchor.
 func (g *VirtualGrid[T]) ScrollTo(offset int) {
-	if off := g.clampOffset(offset); off != g.ScrollOffset {
+	if off := g.clampOffset(offset, g.modelLen()); off != g.ScrollOffset {
 		g.ScrollOffset = off
 		g.MarkDirty() // every cell moves with the viewport
 	}
-	g.syncAnchor()
+	g.syncAnchor(g.modelLen())
 }
 
 // CellRect is the rectangle cell i occupies in the grid's local coordinates
@@ -752,7 +786,7 @@ func (g *VirtualGrid[T]) CellRect(i int) (r toolkit.Rect, ok bool) {
 	b := g.Bounds()
 	r = toolkit.Rect{
 		X: (i % c) * g.CellSize.W,
-		Y: (i/c)*g.CellSize.H - g.clampOffset(g.ScrollOffset),
+		Y: (i/c)*g.CellSize.H - g.clampOffset(g.ScrollOffset, g.modelLen()),
 		W: g.CellSize.W,
 		H: g.CellSize.H,
 	}
@@ -785,7 +819,7 @@ func (g *VirtualGrid[T]) MarkCellDirty(i int) {
 
 // ScrollBy shifts the pixel scroll offset by delta, clamped.
 func (g *VirtualGrid[T]) ScrollBy(delta int) {
-	g.ScrollTo(g.clampOffset(g.ScrollOffset) + delta)
+	g.ScrollTo(g.clampOffset(g.ScrollOffset, g.modelLen()) + delta)
 }
 
 // ScrollByRows shifts the viewport by whole cell-rows (negative scrolls up).
@@ -793,7 +827,7 @@ func (g *VirtualGrid[T]) ScrollByRows(delta int) {
 	if g.CellSize.H <= 0 {
 		return
 	}
-	g.ScrollTo(g.clampOffset(g.ScrollOffset) + delta*g.CellSize.H)
+	g.ScrollTo(g.clampOffset(g.ScrollOffset, g.modelLen()) + delta*g.CellSize.H)
 }
 
 // VisibleRange returns the index of the first visible cell and the number of
@@ -807,7 +841,7 @@ func (g *VirtualGrid[T]) VisibleRange() (first, count int) {
 	if n == 0 || c <= 0 || ch <= 0 || h <= 0 {
 		return 0, 0
 	}
-	off := g.clampOffset(g.ScrollOffset)
+	off := g.clampOffset(g.ScrollOffset, g.modelLen())
 	firstRow := off / ch
 	lastRow := (off + h - 1) / ch
 	first = firstRow * c
@@ -845,7 +879,21 @@ func (g *VirtualGrid[T]) onChange(ev mvvm.ListEvent[T]) {
 		g.MarkCellDirty(ev.Index)
 		return
 	}
-	rem := g.clampOffset(g.ScrollOffset) % ch
+	// The offset describes the model as it was before this change, so it is
+	// clamped against that length, not the new one.
+	prev := g.modelLen()
+	switch ev.Kind {
+	case mvvm.ListInsert:
+		prev -= ev.Count
+	case mvvm.ListRemove:
+		prev += ev.Count
+	}
+	if g.ScrollOffset != g.anchorOff || g.CellSize != g.anchorCell {
+		// The host wrote ScrollOffset or CellSize directly: the anchor describes
+		// the old view, so rebuild it from the fields before shifting it.
+		g.syncAnchor(prev)
+	}
+	rem := g.clampOffset(g.ScrollOffset, prev) % ch
 	a := g.anchor
 	switch ev.Kind {
 	case mvvm.ListInsert:
@@ -870,7 +918,8 @@ func (g *VirtualGrid[T]) onChange(ev mvvm.ListEvent[T]) {
 		rem = 0
 	}
 	g.anchor = a
-	g.ScrollOffset = g.clampOffset((a/c)*ch + rem)
+	g.ScrollOffset = g.clampOffset((a/c)*ch+rem, g.modelLen())
+	g.anchorOff = g.ScrollOffset
 	g.MarkDirty() // cells came, went or moved
 }
 
@@ -888,10 +937,10 @@ func (g *VirtualGrid[T]) Draw(p painter.Painter, th *toolkit.Theme) {
 	if r.W <= 0 || r.H <= 0 || n == 0 || c <= 0 || ch <= 0 || cw <= 0 || g.Render == nil {
 		return
 	}
-	off := g.clampOffset(g.ScrollOffset)
+	off := g.clampOffset(g.ScrollOffset, g.modelLen())
 	// A cell wider than the grid also overflows: clip to Bounds so painting and
 	// CellRect (clipped to the viewport) cover the same pixels.
-	overflow := g.contentHeight() > r.H || cw > r.W
+	overflow := g.contentHeight(g.modelLen()) > r.H || cw > r.W
 
 	var clr painter.Clipper
 	canClip := false
