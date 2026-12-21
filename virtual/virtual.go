@@ -266,6 +266,7 @@ type VirtualList[T any] struct {
 	idx        *heightIndex
 	unsub      func()
 	subscribed *mvvm.ObservableList[T]
+	closed     bool // set by Close: ensure never subscribes again
 	rowCache   map[string]cachedRow
 	cacheHit   map[string]bool
 	tileBG     toolkit.RGBA  // CacheBackground the cached tiles were filled with
@@ -309,7 +310,16 @@ func (v *VirtualList[T]) rowHeightFn() func(i int) int {
 // index when it has been invalidated. Called at the head of every read; a
 // no-op — and allocation-free — once the model is subscribed and the index is
 // current, which is the steady state a scroll tick runs in.
+//
+// After Close it never subscribes. A closed list hears no model change, so an
+// index kept from an earlier read may no longer match the model (a removal
+// would leave rows the model no longer has); it is rebuilt on every read
+// instead.
 func (v *VirtualList[T]) ensure() {
+	if v.closed {
+		v.idx = buildIndex(v.modelLen(), v.rowHeightFn())
+		return
+	}
 	if v.Model != v.subscribed {
 		if v.unsub != nil {
 			v.unsub()
@@ -326,8 +336,14 @@ func (v *VirtualList[T]) ensure() {
 	}
 }
 
-// Close unsubscribes from the model. Safe to call more than once.
+// Close unsubscribes from the model for good: no later call (Draw, ScrollTo,
+// SetBounds, CheckFields, or any other after a reassigned Model) subscribes
+// again, so the model keeps no reference to the list. A closed list still
+// draws its current Model, rebuilding its height index on every read because
+// it no longer hears changes; build a new VirtualList to listen again. Safe to
+// call more than once.
 func (v *VirtualList[T]) Close() {
+	v.closed = true
 	if v.unsub != nil {
 		v.unsub()
 		v.unsub = nil
@@ -638,6 +654,7 @@ type VirtualGrid[T any] struct {
 
 	unsub      func()
 	subscribed *mvvm.ObservableList[T]
+	closed     bool          // set by Close: ensure never subscribes again
 	seen       gridFields[T] // public fields at the last CheckFields (fieldcheck.go)
 }
 
@@ -665,9 +682,10 @@ func (g *VirtualGrid[T]) modelLen() int {
 
 // ensure lazily (re)subscribes when Model changes. The grid needs no prefix-sum
 // index (cells are uniform), so this is a no-op — and allocation-free — once
-// the model is subscribed.
+// the model is subscribed. After Close it never subscribes; the grid reads the
+// model's length directly, so a closed grid needs nothing rebuilt.
 func (g *VirtualGrid[T]) ensure() {
-	if g.Model != g.subscribed {
+	if g.Model != g.subscribed && !g.closed {
 		if g.unsub != nil {
 			g.unsub()
 			g.unsub = nil
@@ -679,8 +697,14 @@ func (g *VirtualGrid[T]) ensure() {
 	}
 }
 
-// Close unsubscribes from the model. Safe to call more than once.
+// Close unsubscribes from the model for good: no later call (Draw, ScrollTo,
+// ScrollBy, ScrollByRows, SetBounds, CheckFields, or any other after a
+// reassigned Model) subscribes again, so the model keeps no reference to the
+// grid. A closed grid still draws its current Model but no longer keeps its
+// anchor across model changes; build a new VirtualGrid to listen again. Safe
+// to call more than once.
 func (g *VirtualGrid[T]) Close() {
+	g.closed = true
 	if g.unsub != nil {
 		g.unsub()
 		g.unsub = nil
