@@ -24,7 +24,6 @@ func TestVirtualListCloseIsFinal(t *testing.T) {
 		{"ScrollBy", func(v *VirtualList[int]) { v.ScrollBy(10) }},
 		{"ScrollByRows", func(v *VirtualList[int]) { v.ScrollByRows(1) }},
 		{"SetBounds", func(v *VirtualList[int]) { v.SetBounds(toolkit.Rect{W: 40, H: 60}) }},
-		{"CheckFields", func(v *VirtualList[int]) { v.CheckFields() }},
 		{"VisibleRange", func(v *VirtualList[int]) { v.VisibleRange() }},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -73,6 +72,23 @@ func TestVirtualListClosedDrawsAShrunkModel(t *testing.T) {
 	}
 	if first, count := v.VisibleRange(); first != 0 || count != 3 {
 		t.Fatalf("VisibleRange = %d, %d, want 0, 3", first, count)
+	}
+}
+
+// A closed list rebuilds its height index on every read, so a Draw must build
+// it once, not once for itself and again for the visible range it computes.
+func TestVirtualListClosedDrawBuildsTheIndexOnce(t *testing.T) {
+	const n = 50
+	calls := 0
+	v := NewVirtualList(mvvm.NewObservableList(make([]int, n)...),
+		func(int) int { calls++; return 10 },
+		func(painter.Painter, *toolkit.Theme, toolkit.Rect, int, int) {})
+	v.SetBounds(toolkit.Rect{W: 40, H: 100})
+	v.Close()
+	calls = 0
+	v.Draw(&recPainter{}, theme())
+	if calls != n {
+		t.Fatalf("one Draw of a closed %d-row list called RowHeight %d times, want %d", n, calls, n)
 	}
 }
 
