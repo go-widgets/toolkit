@@ -95,10 +95,10 @@ func TestBlitImageMatchesThePerPixelLoop(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			fast := surface(20, 20)
-			blitImage(fast, tc.dst, tc.clip, src, 6, 5)
+			refuses(t, tc.name, func() { blitImage(fast, tc.dst, tc.clip, src, 6, 5) })
 
 			ref := surface(20, 20)
-			blitImage(&noImage{basePainter{p: ref}}, tc.dst, tc.clip, src, 6, 5)
+			refuses(t, tc.name, func() { blitImage(&noImage{basePainter{p: ref}}, tc.dst, tc.clip, src, 6, 5) })
 
 			sameBytes(t, tc.name, fast, ref)
 		})
