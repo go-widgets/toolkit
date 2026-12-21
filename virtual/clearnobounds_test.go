@@ -44,26 +44,20 @@ func TestVirtualGridEmptiedWithoutBoundsReopensAtTheTop(t *testing.T) {
 	}
 }
 
-// TestVirtualGridResetRefilledByAnotherSubscriberReopensAtTheTop clears a
-// hidden, scrolled grid while another subscriber, told of the Reset first,
-// refills the model at once: the grid hears of the Reset with a full model, and
-// still goes back to the top as a Reset promises.
+// TestVirtualGridResetRefilledByAnotherSubscriberReopensAtTheTop hands a
+// hidden, scrolled grid a Reset whose model is already full again, as when
+// another subscriber refills it on the Reset before the grid is told: the grid
+// still goes back to the top, as a Reset promises. mvvm calls its subscribers
+// in map order, so the event is delivered directly instead of hoping another
+// subscriber runs first.
 func TestVirtualGridResetRefilledByAnotherSubscriberReopensAtTheTop(t *testing.T) {
 	m := mvvm.NewObservableList(make([]int, 60)...)
-	m.Subscribe(func(ev mvvm.ListEvent[int]) {
-		if ev.Kind == mvvm.ListReset && m.Len() == 0 {
-			m.Append(make([]int, 60)...)
-		}
-	})
 	g := NewVirtualGrid(m, toolkit.Size{W: 20, H: 20},
 		func(painter.Painter, *toolkit.Theme, toolkit.Rect, int, int) {})
 	g.SetBounds(toolkit.Rect{W: 80, H: 40})
 	g.ScrollTo(110)
 	g.SetBounds(toolkit.Rect{})
-	m.Clear()
-	if m.Len() != 60 {
-		t.Fatalf("model holds %d items after the refill; want 60", m.Len())
-	}
+	g.onChange(mvvm.ListEvent[int]{Kind: mvvm.ListReset})
 	g.SetBounds(toolkit.Rect{W: 80, H: 40})
 	if first, _ := g.VisibleRange(); first != 0 || g.ScrollOffset != 0 {
 		t.Fatalf("first cell %d, offset %d; want 0, 0", first, g.ScrollOffset)
