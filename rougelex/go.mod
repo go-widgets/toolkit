@@ -18,10 +18,11 @@ require (
 	github.com/go-regexp/engine v0.3.2 // indirect
 	github.com/go-richdoc/richdoc v0.7.0 // indirect
 	github.com/go-ruby-regexp/regexp v0.1.1 // indirect
+	github.com/go-simd/boxfilter v0.2.0 // indirect
 	github.com/go-simd/floats v0.44.0 // indirect
 	github.com/go-typeset/bidi v0.3.1 // indirect
 	github.com/go-widgets/mvvm v0.15.0 // indirect
-	github.com/go-widgets/painter v0.19.0 // indirect
+	github.com/go-widgets/painter v0.22.0 // indirect
 	github.com/go-widgets/textinput v0.1.0 // indirect
 	github.com/go-widgets/vcs v0.1.0 // indirect
 	golang.org/x/sys v0.50.0 // indirect
