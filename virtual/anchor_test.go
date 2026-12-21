@@ -59,6 +59,19 @@ func TestVirtualGridDirectWriteAtTheBottomMatchesScrollTo(t *testing.T) {
 	}
 }
 
+// A removal above a view that sits at the bottom keeps the top item at the same
+// cut: the sub-row remainder is taken from the offset against the model before
+// the change (145 % 20 = 5), not from it re-clamped against the shorter model
+// (130 % 20 = 10), which would jump the view by 5 px.
+func TestVirtualGridRemovalAtTheBottomKeepsTheSubRowCut(t *testing.T) {
+	g, m := anchorGrid(37)
+	g.ScrollTo(145)
+	m.RemoveAt(0)
+	if g.ScrollOffset != 125 {
+		t.Fatalf("ScrollOffset = %d after RemoveAt(0) from 145, want 125", g.ScrollOffset)
+	}
+}
+
 // A direct CellSize write must resync the anchor too.
 func TestVirtualGridDirectCellSizeWriteSurvivesAnAppend(t *testing.T) {
 	g, m := anchorGrid(80)
