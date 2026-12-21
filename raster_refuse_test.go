@@ -12,7 +12,7 @@ func refuses(t *testing.T, name string, f func()) {
 	t.Helper()
 	defer func() {
 		if r := recover(); r != nil {
-			t.Errorf("%s: panicked: %v", name, r)
+			t.Errorf("%s: the refusal did not hold, the call failed with: %v", name, r)
 		}
 	}()
 	f()
