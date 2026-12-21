@@ -421,15 +421,29 @@ func TestSaturatingArithmetic(t *testing.T) {
 // must stay within the work bound, and where the rectangles are ordinary it
 // must paint what the primitive paints.
 func FuzzBlitReducedExtreme(f *testing.F) {
-	f.Add(int64(0), int64(0), int64(4), int64(4), int64(0), int64(0), int64(10), int64(10), int64(0), int64(0))
-	f.Add(int64(100), int64(100), int64(30), int64(30), int64(100), int64(100), int64(30), int64(30), int64(-100), int64(-100))
-	f.Add(int64(-1<<62), int64(1<<62), int64(1<<40), int64(3), int64(-1<<62), int64(-1<<62), int64(1<<63-1), int64(1<<63-1), int64(5), int64(1<<62))
-	f.Add(int64(1<<31-2), int64(-1<<31), int64(2), int64(1<<30), int64(0), int64(0), int64(1<<31-1), int64(5), int64(1<<31-1), int64(-1<<31))
+	f.Add(int64(0), int64(0), int64(4), int64(4), int64(0), int64(0), int64(10), int64(10), int64(0), int64(0), int64(7), int64(6))
+	f.Add(int64(100), int64(100), int64(30), int64(30), int64(100), int64(100), int64(30), int64(30), int64(-100), int64(-100), int64(7), int64(6))
+	f.Add(int64(-1<<62), int64(1<<62), int64(1<<40), int64(3), int64(-1<<62), int64(-1<<62), int64(1<<63-1), int64(1<<63-1), int64(5), int64(1<<62), int64(1<<62), int64(1<<62))
+	f.Add(int64(1<<31-2), int64(-1<<31), int64(2), int64(1<<30), int64(0), int64(0), int64(1<<31-1), int64(5), int64(1<<31-1), int64(-1<<31), int64(1<<31-1), int64(3))
+	f.Add(int64(0), int64(0), int64(3), int64(3), int64(0), int64(0), int64(24), int64(24), int64(0), int64(0), int64(1<<63-1), int64(1))
 	old := maxWalk
 	maxWalk = 4096
 	f.Cleanup(func() { maxWalk = old })
 	src := randomSource(rand.New(rand.NewSource(9)), 7, 6, true)
-	f.Fuzz(func(t *testing.T, dx, dy, dw, dh, cx, cy, cw, ch, tx, ty int64) {
+	f.Fuzz(func(t *testing.T, dx, dy, dw, dh, cx, cy, cw, ch, tx, ty, sw, sh int64) {
+		// A declared source size the buffer cannot hold is refused outright, and
+		// one whose byte size does not fit an int is not read as a small one.
+		if sw != 7 || sh != 6 {
+			c := &countTranslating{translating: translating{noImage{basePainter{p: grounded(24, 24)}}}}
+			blitImage(c, Rect{X: int(dx), Y: int(dy), W: int(dw), H: int(dh)}, Rect{X: int(cx), Y: int(cy), W: int(cw), H: int(ch)}, src, int(sw), int(sh))
+			if c.n > 4096 {
+				t.Fatalf("%d pixels visited for a declared source %d x %d, bound 4096", c.n, sw, sh)
+			}
+			if !pixelsFit(src, int(sw), int(sh)) && c.n != 0 {
+				t.Fatalf("a declared source %d x %d the buffer cannot hold painted %d pixels", sw, sh, c.n)
+			}
+			return
+		}
 		dst := Rect{X: int(dx), Y: int(dy), W: int(dw), H: int(dh)}
 		clip := Rect{X: int(cx), Y: int(cy), W: int(cw), H: int(ch)}
 		s := grounded(24, 24)
