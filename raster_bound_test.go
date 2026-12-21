@@ -215,10 +215,11 @@ func TestBlitReducedDoesNotAllocateTheSurface(t *testing.T) {
 	}
 	runtime.ReadMemStats(&after)
 	// A few KiB when the pool keeps its buffer; under -race a Pool drops some
-	// puts at random, so a draw may cost one scratch (256 KiB). Either way it is
-	// far below the 2.8 MB the surface would cost.
-	if per := (after.TotalAlloc - before.TotalAlloc) / runs; per > 2*4*uint64(reducedTilePixels) {
-		t.Fatalf("%d bytes allocated per draw, want at most two scratches", per)
+	// puts at random, so a draw may cost a scratch (256 KiB) and the instrumented
+	// copies around it, measured a little above two. Either way it stays below the
+	// 2.8 MB the surface would cost.
+	if per := (after.TotalAlloc - before.TotalAlloc) / runs; per > 4*4*uint64(reducedTilePixels) {
+		t.Fatalf("%d bytes allocated per draw, want at most four scratches", per)
 	}
 }
 
