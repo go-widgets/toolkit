@@ -738,8 +738,9 @@ func (g *VirtualGrid[T]) clampOffset(off, n int) int {
 // empty grid cannot say what the valid range is (its content height is 0), so
 // it keeps the offset: clamping there would lose the position for good. The
 // write-back does not change what is drawn (Draw clamps on every read), so it
-// reports no damage.
+// reports no damage. A Model assigned since the last call is subscribed here.
 func (g *VirtualGrid[T]) SetBounds(r toolkit.Rect) {
+	g.ensure()
 	g.Base.SetBounds(r)
 	if r.W > 0 && r.H > 0 {
 		g.ScrollOffset = g.clampOffset(g.ScrollOffset, g.modelLen())
@@ -766,8 +767,10 @@ func (g *VirtualGrid[T]) syncAnchor(n int) {
 }
 
 // ScrollTo sets the pixel scroll offset, clamped to the valid range, and
-// resyncs the anchor.
+// resyncs the anchor. A Model assigned since the last call is subscribed first,
+// so its changes are heard from here on and the old model's are not.
 func (g *VirtualGrid[T]) ScrollTo(offset int) {
+	g.ensure()
 	if off := g.clampOffset(offset, g.modelLen()); off != g.ScrollOffset {
 		g.ScrollOffset = off
 		g.MarkDirty() // every cell moves with the viewport

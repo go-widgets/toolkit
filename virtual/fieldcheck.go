@@ -107,8 +107,10 @@ type gridFields[T any] struct {
 // is NOT seen; call MarkDirty. A direct write to ScrollOffset or CellSize is
 // painted, and the next model change resyncs the item the grid keeps in place
 // from it. A direct write to Model is painted but not resynced: call ScrollTo
-// after assigning Model.
+// after assigning Model. A newly assigned Model is subscribed here, so its
+// changes are heard before the next Draw and the old model's are not.
 func (g *VirtualGrid[T]) CheckFields() {
+	g.ensure()
 	cur := gridFields[T]{
 		model: g.Model, cellSize: g.CellSize, scrollOffset: g.ScrollOffset,
 		hasRender: g.Render != nil, known: true,
