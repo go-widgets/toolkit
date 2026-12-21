@@ -55,9 +55,6 @@ func NewImageFit(pixels []byte, w, h int) *Image {
 // axis is nearest (see [Image]).
 func (i *Image) Draw(p painter.Painter, theme *Theme) {
 	_ = theme // images don't read the theme
-	if !pixelsFit(i.Pixels, i.W, i.H) {
-		return
-	}
 	dst := i.Bounds()
 	if dst.W <= 0 || dst.H <= 0 {
 		return
