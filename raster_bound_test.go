@@ -292,9 +292,9 @@ func TestThumbnailRefusesAHugeCell(t *testing.T) {
 	th := NewThumbnail(gradient(8, 8), 8, 8)
 	s := surface(10, 10)
 	huge := Rect{W: 1 << 14, H: 1 << 14}
-	th.drawNearest(s, Rect{W: 4, H: 1 << 24})
-	th.drawNearest(s, huge)
-	th.drawArea(s, huge)
+	refuses(t, "drawNearest, tall", func() { th.drawNearest(s, Rect{W: 4, H: 1 << 24}) })
+	refuses(t, "drawNearest, huge", func() { th.drawNearest(s, huge) })
+	refuses(t, "drawArea, huge", func() { th.drawArea(s, huge) })
 	if th.nearBuf != nil || th.areaCache != nil {
 		t.Fatal("a buffer was made for a destination past the bound")
 	}
