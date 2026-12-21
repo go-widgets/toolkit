@@ -458,6 +458,11 @@ func FuzzBlitReducedExtreme(f *testing.F) {
 			dw > 0 && dw < 200 && dh > 0 && dh < 200 && cw < 400 && ch < 400) {
 			return
 		}
+		// Past the work bound only the top rows are drawn, by design: a larger
+		// rectangle is a different property (the bound), checked above.
+		if dw*dh > int64(maxWalk) {
+			return
+		}
 		want := grounded(24, 24)
 		want.PushTranslate(int(tx), int(ty))
 		blitImage(want, dst, clip, src, 7, 6)
