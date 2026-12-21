@@ -32,6 +32,33 @@ func TestVirtualGridDirectScrollOffsetWriteSurvivesAnInsert(t *testing.T) {
 	}
 }
 
+// A direct ScrollOffset write at the bottom, then a removal that shortens the
+// content, lands where ScrollTo to the same offset lands: the resync reads the
+// offset against the model it was written for, not the shorter one.
+func TestVirtualGridDirectWriteAtTheBottomMatchesScrollTo(t *testing.T) {
+	for _, kind := range []string{"RemoveAt", "Insert"} {
+		t.Run(kind, func(t *testing.T) {
+			change := func(m *mvvm.ObservableList[int]) {
+				if kind == "RemoveAt" {
+					m.RemoveAt(0)
+				} else {
+					m.Insert(0, 1)
+				}
+			}
+			want, wm := anchorGrid(37)
+			want.ScrollTo(150)
+			change(wm)
+			got, gm := anchorGrid(37)
+			got.ScrollOffset = 150
+			got.MarkDirty()
+			change(gm)
+			if got.ScrollOffset != want.ScrollOffset {
+				t.Fatalf("ScrollOffset %d after a direct write, %d after ScrollTo", got.ScrollOffset, want.ScrollOffset)
+			}
+		})
+	}
+}
+
 // A direct CellSize write must resync the anchor too.
 func TestVirtualGridDirectCellSizeWriteSurvivesAnAppend(t *testing.T) {
 	g, m := anchorGrid(80)

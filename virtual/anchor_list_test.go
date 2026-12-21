@@ -43,6 +43,12 @@ func TestVirtualListSetBoundsClampsAndEmptyKeepsTheOffset(t *testing.T) {
 	if v.ScrollOffset != 730 {
 		t.Fatalf("empty bounds changed ScrollOffset to %d", v.ScrollOffset)
 	}
+	// A zero-width phase with a tall height would clamp the offset to 0 if
+	// only the height were tested: bounds with no area keep the offset.
+	v.SetBounds(toolkit.Rect{X: 0, Y: 0, W: 0, H: 1000})
+	if v.ScrollOffset != 730 {
+		t.Fatalf("zero-width bounds changed ScrollOffset to %d", v.ScrollOffset)
+	}
 	v.SetBounds(toolkit.Rect{X: 0, Y: 0, W: 80, H: 110})
 	if v.ScrollOffset != 690 {
 		t.Fatalf("ScrollOffset = %d after growing, want 690", v.ScrollOffset)
