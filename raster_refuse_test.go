@@ -7,12 +7,13 @@ package toolkit
 import "testing"
 
 // refuses runs f and reports a panic as a failure of the assertion, so a guard
-// that is removed fails the test by what it was for and not by a crash.
+// that is removed fails the test by what it was for and not by a crash. The
+// test stops there: what follows a refusal that did not hold is not meaningful.
 func refuses(t *testing.T, name string, f func()) {
 	t.Helper()
 	defer func() {
 		if r := recover(); r != nil {
-			t.Errorf("%s: the refusal did not hold, the call failed with: %v", name, r)
+			t.Fatalf("%s: the refusal did not hold, the call failed with: %v", name, r)
 		}
 	}()
 	f()

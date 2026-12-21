@@ -142,7 +142,7 @@ func TestBlitOfExtremeRectsIsBounded(t *testing.T) {
 			var before, after runtime.MemStats
 			runtime.ReadMemStats(&before)
 			c := mk()
-			blitImage(c, tc.dst, tc.clip, src, 8, 8)
+			refuses(t, name, func() { blitImage(c, tc.dst, tc.clip, src, 8, 8) })
 			runtime.ReadMemStats(&after)
 			if c.n > 1000 {
 				t.Errorf("%s/%s: %d pixels visited, bound 1000", name, kind, c.n)
@@ -152,8 +152,8 @@ func TestBlitOfExtremeRectsIsBounded(t *testing.T) {
 			}
 		}
 		// A back-end that cannot translate is cropped to its surface as well.
-		blitImage(&noImage{basePainter{p: surface(10, 10)}}, tc.dst, tc.clip, src, 8, 8)
-		blitImage(&noImageNoClip{basePainter{p: surface(10, 10)}}, tc.dst, tc.clip, src, 8, 8)
+		refuses(t, name, func() { blitImage(&noImage{basePainter{p: surface(10, 10)}}, tc.dst, tc.clip, src, 8, 8) })
+		refuses(t, name, func() { blitImage(&noImageNoClip{basePainter{p: surface(10, 10)}}, tc.dst, tc.clip, src, 8, 8) })
 	}
 }
 
@@ -261,7 +261,7 @@ func TestWrappingPictureSizesAreRefused(t *testing.T) {
 
 	im := &Image{W: half, H: half}
 	im.SetBounds(area)
-	im.Draw(s, DefaultDark())
+	refuses(t, "Image.Draw", func() { im.Draw(s, DefaultDark()) })
 
 	for _, useArea := range []bool{false, true} {
 		th := &Thumbnail{IW: half, IH: half, Area: useArea}
@@ -269,7 +269,7 @@ func TestWrappingPictureSizesAreRefused(t *testing.T) {
 		if th.hasImage() {
 			t.Fatal("a thumbnail with wrapping dimensions has an image")
 		}
-		th.Draw(s, DefaultDark())
+		refuses(t, "Thumbnail.Draw", func() { th.Draw(s, DefaultDark()) })
 	}
 	if (&Toast{IW: half, IH: half}).hasImage() {
 		t.Fatal("a toast with wrapping dimensions has an image")
@@ -278,7 +278,7 @@ func TestWrappingPictureSizesAreRefused(t *testing.T) {
 		t.Fatal("a wallpaper with wrapping dimensions has an image")
 	}
 	blank := surface(20, 20)
-	blitImage(&noImage{basePainter{p: blank}}, area, area, nil, half, half)
+	refuses(t, "blitImage", func() { blitImage(&noImage{basePainter{p: blank}}, area, area, nil, half, half) })
 	for i, b := range blank.Buf {
 		if b != 0 {
 			t.Fatalf("byte %d painted from a picture with no pixels", i)
@@ -436,7 +436,9 @@ func FuzzBlitReducedExtreme(f *testing.F) {
 		// one whose byte size does not fit an int is not read as a small one.
 		if sw != 7 || sh != 6 {
 			c := &countTranslating{translating: translating{noImage{basePainter{p: grounded(24, 24)}}}}
-			blitImage(c, Rect{X: int(dx), Y: int(dy), W: int(dw), H: int(dh)}, Rect{X: int(cx), Y: int(cy), W: int(cw), H: int(ch)}, src, int(sw), int(sh))
+			refuses(t, "blitImage", func() {
+				blitImage(c, Rect{X: int(dx), Y: int(dy), W: int(dw), H: int(dh)}, Rect{X: int(cx), Y: int(cy), W: int(cw), H: int(ch)}, src, int(sw), int(sh))
+			})
 			if c.n > 4096 {
 				t.Fatalf("%d pixels visited for a declared source %d x %d, bound 4096", c.n, sw, sh)
 			}
@@ -450,7 +452,7 @@ func FuzzBlitReducedExtreme(f *testing.F) {
 		s := grounded(24, 24)
 		c := &countTranslating{translating: translating{noImage{basePainter{p: s}}}}
 		c.PushTranslate(int(tx), int(ty))
-		blitImage(c, dst, clip, src, 7, 6)
+		refuses(t, "blitImage", func() { blitImage(c, dst, clip, src, 7, 6) })
 		if c.n > 4096 {
 			t.Fatalf("%d pixels visited, bound 4096", c.n)
 		}
@@ -466,7 +468,7 @@ func FuzzBlitReducedExtreme(f *testing.F) {
 		}
 		want := grounded(24, 24)
 		want.PushTranslate(int(tx), int(ty))
-		blitImage(want, dst, clip, src, 7, 6)
+		refuses(t, "blitImage", func() { blitImage(want, dst, clip, src, 7, 6) })
 		if d := maxByteDiff(s.Buf, want.Buf); d > 2 {
 			t.Fatalf("dst %v clip %v translate %d,%d: differs from the primitive by %d", dst, clip, tx, ty, d)
 		}
