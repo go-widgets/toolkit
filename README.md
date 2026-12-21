@@ -118,9 +118,9 @@ every native target Go ships.
 | Base         | `Widget`, `Base`, `Rect`, `Event` (+ IME composition), `Theme`, `RGBA`, `Accessible`/`A11yInfo`, `Focusable`, `Measurer` |
 | Text         | bitmap 5x7 + anti-aliased `NewTrueTypeFont`, one-call AA default `UseOpenTypeText`, global `SetFont` + per-widget `Base.Font`, `DrawText`, `TextWidth`, `Label` (`Wrap` breaks the text over lines inside its width, inside a word wider than the line too, and `HeightFor(width)` tells a layout the height it needs; a `Button` caption wider than its face wraps the same way, `Button.HeightFor`; `WrapLines` is the shared breaker), `Logo` (an SVG logo widget, a neutral mark when there is none, `DrawLogo`) and `LogoRows` (a list row: logo, title, subtitle, wrapped inside the row) |
 | Action       | `Button`, `ToggleButton`, `CheckButton`, `RadioButton` + `RadioGroup`, `Switch`, `SplitButton`, `IconButton`, `CycleButton`, `Chip`, `SegmentedBar` |
-| History      | `UndoStack` (an application's command history: `Do`/`Push` steps that undo and redo themselves, labels, a limit, re-entrancy guarded; `Bind` keeps an Undo and a Redo `Action` enabled exactly when there is something to undo or redo); a `TextView`'s own history as a value (`History`/`SetHistory`, so one view showing several documents keeps each one's undo apart), `CanUndo`/`CanRedo`, `OnHistory`, `ReplaceText` (an undoable whole-buffer replace) |
+| History      | `UndoStack` (an application's command history: `Do`/`Push` steps that undo and redo themselves, labels, a limit, re-entrancy guarded; `Bind` keeps an Undo and a Redo `Action` enabled exactly when there is something to undo or redo); a `TextView`'s own history as a value (`History`/`SetHistory`, so one view showing several documents keeps each one's undo apart), `CanUndo`/`CanRedo`, `OnHistory`, `ReplaceText` (an undoable whole-buffer replace); a zero `TextView{}` is an empty text, and a caret the host set outside the text is brought back into it by the next key, character or completion |
 | Input        | `Entry`, `TextView` (and so `CodeEditor`) + `Selection` + IME preview + `Composer` (`SetPreedit` with cursor and underline segments, bounded to 256 runes, `CommitText`, `CancelPreedit`, `CompositionRect` for the candidate window; `FocusedComposition(root)` finds the focused field, and the Cocoa, GTK and Win32 hosts of `go-widgets/window` drive it) + `textinput.Client` (`github.com/go-widgets/textinput`: UTF-16 offsets, marked-text composition, `ReplaceInput`, `InputRect`) + optional `Highlighter` (syntax spans) + `ShowLineNumbers` gutter + size-to-content (`NoVerticalScroll` lays out every line, keeps the horizontal bar; `PreferredHeight()` is an `Observable[int]` following lines, font and width), `SpinButton`, `Scale`, `RangeSlider`, `SearchEntry`, `TagField`, `ComboBox`, `FormField`, `Validate`/`Rule` |
-| Terminal     | `Terminal` (an xterm-subset emulator over the pure-Go `vt.Screen` model: cursor movement, erase, insert/delete, scroll regions, SGR 16/256/truecolor, bounded scrollback, selection + copy/paste, key encoding, `ClaimsKey` for hosts with global shortcuts, `SetFont` + `SetCellSize` (pin a cell box such as 16x16 and an OpenType face; the grid is refitted and `OnResize` fires, like `TerminalView.SetCellSize`); safe for untrusted output — no reply channel, every OSC/DCS/APC string discarded, so no clipboard write, no links, no title, no reports; parser fuzzed), `TerminalView` (Cols×Rows `TermCell` grid, block cursor, wrap/scroll, per-cell FG/BG) |
+| Terminal     | `Terminal` (an xterm-subset emulator over the pure-Go `vt.Screen` model: cursor movement, erase, insert/delete, scroll regions, SGR 16/256/truecolor, bounded scrollback, selection + copy/paste, key encoding, `ClaimsKey` for hosts with global shortcuts, `SetFont` + `SetCellSize` (pin a cell box such as 16x16 and an OpenType face; the grid is refitted and `OnResize` fires, like `TerminalView.SetCellSize`), `SetPadding` (a gap between the frame and the cell grid, `DefaultTerminalPadding` = 8 logical px on every side, scaled with `MetricScale`; the grid is fitted inside it, so a host that sized the widget as cols×cell width gets fewer columns and rows (3 each with the default 6x7 bitmap font at scale 1, 1 each from 16 px cells) — `SetPadding(0)` restores the flush layout); safe for untrusted output — no reply channel, every OSC/DCS/APC string discarded, so no clipboard write, no links, no title, no reports; parser fuzzed), `TerminalView` (Cols×Rows `TermCell` grid, block cursor, wrap/scroll, per-cell FG/BG) |
 | Selection    | `ListBox`, `TreeView`, `DropDown`                                  |
 | Wrapped text | `WrapList` (read-only, scrollable items wrapped to the widget's own width, re-wrapped on resize, one line pitch above the glyph box so lines never overlap, never a line wider than the widget; a `WidthMeasurer`, so a column sizes it with `AddNatural`) |
 | Containers   | `Container` + swappable `Layout` (`FitLayout`, `BoxLayout`, `BorderLayout`, `CardLayout`, `FlowLayout`); convenience wrappers `HBox`, `VBox` (flex, fixed or measured children, and `AddOptional`: a fixed child left out, with the ones after it, when the flexible children would keep less than a given room), `Grid`, `Frame`, `Dock`, `Border`, `Stack`, `Overlay`, `Paned`, `Splitter` (N panes with draggable, focusable dividers after the WAI-ARIA window-splitter pattern: fixed panes sized by an `mvvm.Observable`, flexible ones by weight, min/max, collapse on double-click, Enter or a drag to the minimum, a `Default` size or weight a double-click restores on a divider with nothing to collapse, arrows/Home/End/Enter, 3:1 divider and focus ring, resize cursor; panes close and reopen through `Open(i)`, an `mvvm.Observable`, the last `Essential` pane refusing, with `ClosablePane` for a titled header and a close button), `Expander`, `Accordion`, `ListPane` (a framed list over a bar of joined square icon buttons, Add / Remove / `Extra`, in the `ListBarMac`, `ListBarWindows` or `ListBarGNOME` style, `ListBarStyleFor(goos)` choosing the platform's; the bar is a toolbar for assistive technology, Delete fires Remove, Backspace too on Mac); declarative `Node` builder + `ViewController` (`LookupAs`) |
@@ -439,25 +439,106 @@ calling `Scene.Invalidate`:
 - **`scene/scenetest.SelfReportOracle`**: a test helper that replays a script of
   model changes without ever calling `Invalidate` and fails when the
   incrementally repainted framebuffer differs from a full `Draw`.
+- **Assigning a public field** of `Entry`, `ListBox`, `virtual.VirtualList` or
+  `virtual.VirtualGrid` (`entry.Placeholder = "x"`, `list.Items = items`, `RowHeight`, `MultiSelect`,
+  `Model`, `ScrollOffset`, the focus ring...) is noticed too: the optional
+  `toolkit.FieldChecker` interface lets the scene call `CheckFields()` once per
+  frame, before painting, and the widget reports itself when a field differs from
+  the copy it kept at the previous call (the very first call a widget ever gets
+  only records the copy; it is not repeated when the widget is later moved or
+  re-hosted). It allocates nothing when nothing changed, but it is not free: an
+  idle frame costs roughly 4-6 ns per polled widget (about +28 to +43 % on a tree of
+  Entry and ListBox widgets, measured). Limits: a slice is
+  compared by length and first-element address, so replacing, growing or
+  emptying it is seen but writing an element in place is not, and neither is
+  `l.Items = append(l.Items[:0], ...)` at the same length (same backing array);
+  a func field
+  (`ItemRenderer`, `Render`, `CacheKey`) is compared only against nil, so setting
+  or clearing it is seen but swapping one func for another is not; `Font` and
+  `VirtualList.RowHeight` are not compared (`InvalidateHeights()` reports the
+  latter). `MarkDirty()` is the answer to each. A child of a composite that is
+  not exposed through `Children()` is not polled. `virtual.CardList` runs the
+  `VirtualList` check and adds its own: `Selected`, `FetchingTop/Bottom`,
+  `TopLabel/BottomLabel` and whether `Dimmed` and `CardRender` are nil are
+  compared (a selection change made by its own click and key handlers reports
+  itself and is not reported twice). `Dimmed` and `CardRender` are compared
+  against nil only, so swapping one func for another needs `MarkDirty()`. With
+  `CacheKey` set, the key must also cover `Selected`, `Dimmed` and what
+  `CardRender` paints (the `CacheKey` contract): `MarkDirty()` repaints the
+  list, but a row whose key did not change is repainted from its cached tile. The
+  pull-to-fetch spinners now repaint as they turn: `Tick` reports
+  the spinner of each active strip, and nothing else. Assigning
+  `VirtualList.CacheBackground` also drops the cached row tiles, so the new
+  colour is painted.
 - **`ListBox`** now reports its own damage: selection, scroll, focus and the
-  drag-and-drop indicator repaint without a caller-side `Invalidate`.
+  drag-and-drop indicator repaint without a caller-side `Invalidate`. An arrow
+  key, a click or a multi-select edit that does not scroll damages only the rows
+  whose highlight changed (the old and the new one), not the whole list; a move
+  that scrolls, or a multi-select edit that changes more than 8 rows, still
+  repaints it all. Row rectangles are computed from the current `Items`, so a
+  host that edits `Items` in place must call `MarkDirty()` (or
+  `Scene.Invalidate`) itself: a later selection change no longer repaints rows
+  it did not touch.
+- **`Table`, `TreeView` and `TreeTable`** report their own damage the same way:
+  a selection move (arrow key, click, `Selected().Set`, multi-select edit)
+  damages only the old and the new row, a cell edit damages its row, and scroll,
+  sort, column resize, expand/collapse, row removal or reorder, focus and the
+  drop indicator repaint the whole widget. Rows outside the window report
+  nothing, and rectangles are cut to the widget. A host that edits `Rows`,
+  `Columns` or a node's `Cells`/`Label`/`Children` in place must call
+  `MarkDirty()` (or `Scene.Invalidate`) itself.
 - **`TextView`** now reports its own damage: edits, selection, scroll, focus, IME
   preview, annotations, minimap marks and font. A caret move or blink damages
-  only the two caret cells (the whole view when a `RowBackground` is set).
+  only the two caret cells (the whole view when a `RowBackground` is set; the
+  `CodeEditor` below adds its two current-line bands).
 - **`virtual.VirtualList`** now reports its own damage: wheel and programmatic
-  scrolling, and every change to its model.
+  scrolling, and every change to its model. Replacing one item (`Set`) whose
+  row height is unchanged damages only that row; a changed height rebuilds the
+  height index and damages the whole list. It has no built-in selection or
+  hover; a host that keeps either calls `MarkRowDirty(i)` for the row it left
+  and the row it reached (`RowRect(i)` gives the local rectangle, clipped to the
+  viewport). `RowHeight` is re-read on a `Set` for the replaced row only: if it
+  depends on state outside the item, call `InvalidateHeights()` after that
+  state changes: it re-reads every row height, keeps the same top row (the
+  offset inside it is clamped to its new height) and damages the whole list.
 - **`virtual.VirtualGrid`** reports its own damage too: scrolling through
   `ScrollTo`/`ScrollBy`/`ScrollByRows` or the wheel, and every model change
-  (replacing one item damages only its cell). Writing the exported
-  `ScrollOffset`, `CellSize`, `Model` or `Render` fields directly does not
-  report: call `MarkDirty()` afterwards (tracked in #672). It has no built-in
+  (replacing one item damages only its cell). Assigning `ScrollOffset`,
+  `CellSize` or `Model`, or setting or clearing `Render`, repaints the grid as
+  well (through `CheckFields()`, see above); swapping one `Render` func for
+  another still needs `MarkDirty()`. Call `ScrollTo` instead of writing
+  `ScrollOffset`, and after assigning `Model` or `CellSize`: a direct write does
+  not move the item the grid keeps in place, so the view can jump at the next
+  model change. It has no built-in
   selection or hover; a host that keeps either calls `MarkCellDirty(i)` for the
   cell it left and the cell it reached (`CellRect(i)` gives the local rectangle).
 - **`CodeEditor`** reports the rest of its own damage: match highlights, the
   current-match band and the completion popup (open, close, selection, scroll,
-  refresh). A caret move repaints the whole view, since the current-line band
-  moves. Keep the popup inside the editor bounds: an overlay drawn outside them
+  refresh). A caret move that does not scroll damages only the band of the line
+  it left, the band of the line it reached (while `HighlightCurrentLine` is on)
+  and the two caret cells: about 5 % of an 80x40 view instead of all of it.
+  A `RowBackground` of your own on a CodeEditor paints over the band and makes
+  a move repaint the whole view, as does a caret move while the completion
+  popup is open. Behaviour change: `CodeEditor.RowBackground`
+  is now nil by default (the band uses a private hook), so a host that wraps it
+  (`prev := c.RowBackground; ...prev(i)`) must nil-check `prev`, and setting it
+  to nil no longer hides the band: set `HighlightCurrentLine = false`. Keep the popup inside the editor bounds: an overlay drawn outside them
   is not damaged outside them.
+- **`LogView`**, **`Terminal`** and **`Spreadsheet`** report their own damage.
+  `LogView`: an append that does not scroll damages only the new rows (plus the
+  scrollbar strip when it grows); a scroll, eviction or resize damages the whole
+  view. `Terminal`: a write damages one band per changed row (first to last
+  changed cell, cursor cells included), a scroll or resize the whole view, a
+  selection change the cells whose highlight flipped; each glyph is clipped to
+  its cell, as in `TerminalView`, so a wide or proportional glyph cannot leave
+  the cell that is damaged. A host that writes to
+  `Screen()` directly or changes `Palette` calls `MarkDirty()` itself.
+  `Spreadsheet`: `SetCell` damages the visible cells whose value changed
+  (dependents included; the whole sheet past 8), a selection move the old and
+  new cell and their headers, an editor keystroke the edited cell, a scroll,
+  focus change or resize the whole sheet. The inline editor is sized to its
+  cell when it opens and its own damage (a keystroke, a caret blink) is
+  forwarded to the host by `SetDamageSink`, in the sheet's coordinates.
 
 Rules: every call comes from the UI thread (the one that renders); embed ONE
 `Damager` per widget, at the shallowest depth (a wrapper around another
@@ -472,7 +553,19 @@ moves the sub-widget's report into the composite's coordinates and turns the
 zero Rect ("the whole sub-widget") into the sub-widget's full rectangle first
 (a bare offset would turn it into a size-less rectangle that the scene drops).
 Handing the scene's sink to every sub-widget would report their rectangles in
-the wrong coordinate space.
+the wrong coordinate space. The zero `OffsetSink{}` is "not hosted", like a
+zero `Damager`: a nil `Parent` makes `Damage` a no-op and a nil `Child` reports
+the whole composite. A nil interface and a nil pointer are both handled (as in
+`SetDamageSink`); a nil map or func value of a type with methods is not.
+
+The toolkit's own composites follow this rule: `FileChooser` (list, path entry),
+`ColumnBrowser` (one list per column), `FileTree` (in-place name editor),
+`Agenda` and `AgendaSidebar` (inline editor), `Spreadsheet` and `Table` (cell editor) and
+`MarkdownEditor` (source pane; the preview pane is damaged when the text
+changes) embed a `Damager`, override `SetDamageSink` to attach an `OffsetSink`
+to each such child, and re-attach when they create or replace one. A composite
+that lists its sub-widgets in `Children()` (`Inspector`, `DatabaseEditor`,
+`ForgePane`) needs none of this: the scene hosts those sub-widgets as nodes.
 
 `SetDamageSink` normalises only a typed nil POINTER (`(*T)(nil)` wrapped in the
 interface) to "no sink". A nil map, slice, func or channel wrapped in a sink

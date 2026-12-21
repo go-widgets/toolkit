@@ -26,16 +26,20 @@ func (t *TextView) InputRevision() uint64 { return t.rev }
 // the anchor is the other end of the selection (anchor == focus is a caret).
 func (t *TextView) InputSelection() (anchor, focus int) {
 	text := t.InputText()
-	cl, cc := t.CursorLine().Get(), t.CursorCol().Get()
-	focus = textinput.Offset(text, cl, cc)
+	focus = textinput.Offset(text, t.CursorLine().Get(), t.CursorCol().Get())
 	sel := t.Selection().Get()
 	if sel.IsEmpty() {
 		return focus, focus
 	}
+	// Both are read inside the text: a caret the host put outside it is at the start
+	// of the selection when the place it stands for is.
+	anchor = textinput.Offset(text, sel.StartLine, sel.StartCol)
+	cl, cc := textinput.LineCol(text, focus)
+	sel.StartLine, sel.StartCol = textinput.LineCol(text, anchor)
 	if sel.StartLine == cl && sel.StartCol == cc {
 		return textinput.Offset(text, sel.EndLine, sel.EndCol), focus
 	}
-	return textinput.Offset(text, sel.StartLine, sel.StartCol), focus
+	return anchor, focus
 }
 
 // InputMarked is the marked (composition) range, or (-1, -1) without one.
@@ -146,6 +150,8 @@ func (t *TextView) ReplaceInput(start, end int, text string) {
 	}
 	if !t.marked {
 		t.pushUndo()
+		// OnHistory may have replaced the text: the offsets are read in the new one.
+		b0, b1, s0 = resolve(t.InputText(), start, end, t.selectionOrMark)
 	}
 	t.splice(b0, b1, text, s0+textinput.Len(text))
 	t.scrollCaretIntoView()
@@ -166,6 +172,8 @@ func (t *TextView) SetMarkedInput(text string, selStart, selEnd, replStart, repl
 			return // nothing to mark, nothing to undo
 		}
 		t.pushUndo()
+		// OnHistory may have replaced the text: the offsets are read in the new one.
+		b0, b1, s0 = resolve(t.InputText(), replStart, replEnd, t.selectionOrMark)
 	}
 	n := textinput.Len(text)
 	t.splice(b0, b1, text, s0+n)

@@ -85,6 +85,7 @@ const (
 // slice draws just the header, gutter and grid.
 type Agenda struct {
 	Base
+	Damager
 	Events             []AgendaEvent
 	DayNames           []string
 	StartHour, EndHour int

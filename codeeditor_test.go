@@ -77,8 +77,11 @@ func TestNewCodeEditorDefaults(t *testing.T) {
 	if c.Syntax != nil {
 		t.Error("Syntax should default nil (core ships no lexer)")
 	}
-	if c.TextView.Highlighter == nil || c.TextView.RowBackground == nil {
-		t.Error("constructor must wire the TextView Highlighter + RowBackground hooks")
+	if c.TextView.Highlighter == nil || c.TextView.caretBand == nil {
+		t.Error("constructor must wire the TextView Highlighter + current-line band hooks")
+	}
+	if c.TextView.RowBackground != nil {
+		t.Error("RowBackground is the host's hook and must stay nil")
 	}
 	if got := c.Text().Get(); got != "a\nb" { // promoted method
 		t.Errorf("promoted Text() = %q, want %q", got, "a\nb")

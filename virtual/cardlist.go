@@ -5,6 +5,8 @@
 package virtual
 
 import (
+	"math"
+
 	"github.com/go-widgets/mvvm"
 	"github.com/go-widgets/painter"
 	"github.com/go-widgets/toolkit"
@@ -75,8 +77,8 @@ type CardState struct {
 //
 // CardList embeds *VirtualList[T], so ScrollTo / ScrollBy / ScrollByRows /
 // VisibleRange / Close / Bounds / SetBounds and the Model / RowHeight /
-// ScrollOffset fields are all reachable directly; it overrides only Draw and
-// OnEvent.
+// ScrollOffset fields are all reachable directly. It has its own Draw and
+// OnEvent, and reports the damage of its own fields and spinners.
 type CardList[T any] struct {
 	*VirtualList[T]
 
@@ -126,6 +128,10 @@ type CardList[T any] struct {
 	topSpin, botSpin      *toolkit.Spinner
 	pullTop, pullBottom   int
 	armedTop, armedBottom bool
+
+	// seen is the copy of CardList's own drawn fields kept at the previous
+	// CheckFields.
+	seen cardFields
 }
 
 var (
@@ -200,6 +206,26 @@ func (c *CardList[T]) drawStrip(p painter.Painter, th *toolkit.Theme, top bool, 
 	if r.W <= 0 || r.H <= 0 {
 		return
 	}
+	g := stripGeom(r, top)
+	p.FillRect(g.band, th.Surface)
+	sp.SetBounds(g.spin)
+	sp.Draw(p, th)
+	if label != "" {
+		p.Text(g.band.X+g.pad+g.spin.W+g.pad, g.band.Y+g.band.H/2, label, th.OnSurface)
+	}
+}
+
+// stripGeometry is where a loading strip and its spinner go, in the list's
+// parent coordinates (the ones Bounds uses).
+type stripGeometry struct {
+	band, spin toolkit.Rect
+	pad        int
+}
+
+// stripGeom computes the geometry of the top or bottom strip of a list whose
+// bounds are r, which must have an area. drawStrip paints from it and Tick
+// derives its damage from it, so the two cannot disagree.
+func stripGeom(r toolkit.Rect, top bool) (g stripGeometry) {
 	sh := toolkit.Scaled(cardStripHeight)
 	if sh > r.H {
 		sh = r.H
@@ -208,17 +234,28 @@ func (c *CardList[T]) drawStrip(p painter.Painter, th *toolkit.Theme, top bool, 
 	if !top {
 		y = r.Y + r.H - sh
 	}
-	p.FillRect(toolkit.Rect{X: r.X, Y: y, W: r.W, H: sh}, th.Surface)
-	d := toolkit.Scaled(cardStripSpinnerSize)
-	if d > sh {
-		d = sh
-	}
-	pad := (sh - d) / 2
-	sp.SetBounds(toolkit.Rect{X: r.X + pad, Y: y + pad, W: d, H: d})
-	sp.Draw(p, th)
-	if label != "" {
-		p.Text(r.X+pad+d+pad, y+sh/2, label, th.OnSurface)
-	}
+	d := min(toolkit.Scaled(cardStripSpinnerSize), sh, r.W)
+	g.pad = (sh - d) / 2
+	g.band = toolkit.Rect{X: r.X, Y: y, W: r.W, H: sh}
+	// The spinner stays inside the list sideways too: a damage report is clipped
+	// to the widget's bounds, so pixels outside them could not be repainted.
+	g.spin = toolkit.Rect{X: r.X + min(g.pad, r.W-d), Y: y + g.pad, W: d, H: d}
+	return g
+}
+
+// spinnerDamage is the local rectangle a tick of the dots spinner can change:
+// the spinner square, grown by the margin the dots overshoot it by at a small
+// size (a dot of radius dotR on an orbit of 0.72 of the half side, plus one
+// pixel for the truncation of its corner). It is left to the scene to clip it
+// to the list, where a spinner at the very edge puts the margin outside it. The
+// formulas are those of toolkit.Spinner.drawDots.
+func (c *CardList[T]) spinnerDamage(g stripGeometry) toolkit.Rect {
+	b := c.VirtualList.Bounds()
+	side := g.spin.W
+	dotR := max(side/12, 1)
+	reach := float64(side)/2*0.72 + float64(dotR) + 1
+	m := max(int(math.Ceil(reach-float64(side)/2)), 0)
+	return toolkit.Rect{X: g.spin.X - b.X - m, Y: g.spin.Y - b.Y - m, W: side + 2*m, H: side + 2*m}
 }
 
 // Animating reports whether a pull-to-fetch strip is spinning — true exactly
@@ -229,12 +266,29 @@ func (c *CardList[T]) Animating() bool { return c.FetchingTop || c.FetchingBotto
 // Tick advances whichever strip spinners are active by dt seconds. The host
 // calls it once per frame (directly or through [toolkit.TickTree]); an inactive
 // strip is left untouched, so a stopped feed costs nothing.
+//
+// It reports the damage of the tick: the spinner of each strip whose phase
+// moved, and nothing else (see spinnerDamage). A tick that leaves the phase
+// where it was, or with no strip active, reports nothing.
 func (c *CardList[T]) Tick(dt float64) {
 	if c.FetchingTop {
-		c.topSpin.Tick(dt)
+		c.tickStrip(c.topSpin, true, dt)
 	}
 	if c.FetchingBottom {
-		c.botSpin.Tick(dt)
+		c.tickStrip(c.botSpin, false, dt)
+	}
+}
+
+// tickStrip advances one strip's spinner and damages its rectangle when the
+// phase moved.
+func (c *CardList[T]) tickStrip(sp *toolkit.Spinner, top bool, dt float64) {
+	before := sp.Phase
+	sp.Tick(dt)
+	if sp.Phase == before {
+		return
+	}
+	if r := c.VirtualList.Bounds(); r.W > 0 && r.H > 0 {
+		c.MarkDirtyRect(c.spinnerDamage(stripGeom(r, top)))
 	}
 }
 
@@ -261,12 +315,24 @@ func (c *CardList[T]) OnEvent(ev toolkit.Event) {
 		c.onKey(ev)
 	case toolkit.EventClick:
 		if row := c.rowAtLocal(ev.Y); row >= 0 {
-			c.Selected = row
+			c.setSelected(row)
 			if c.OnSelect != nil {
 				c.OnSelect(row)
 			}
 		}
 	}
+}
+
+// setSelected moves the selection cursor and reports the damage of the move.
+// A move to the row that is already selected changes nothing and reports
+// nothing. With CacheKey set, the key must cover Selected (see CacheKey).
+func (c *CardList[T]) setSelected(row int) {
+	if row == c.Selected {
+		return
+	}
+	c.Selected = row
+	c.seen.selected = row // reported here: CheckFields must not report it again
+	c.MarkDirty()
 }
 
 // onKey moves the selection cursor (arrows / page / home / end, keeping it in
@@ -280,8 +346,9 @@ func (c *CardList[T]) onKey(ev toolkit.Event) {
 	}
 	n := c.VirtualList.modelLen()
 	if ns, ok := selectMove(c.Selected, n, c.pageRows(), ev.Code); ok {
-		old := c.Selected
-		c.Selected = ns
+		// Rows that no longer exist are not a distance the user navigated.
+		old := min(c.Selected, n)
+		c.setSelected(ns)
 		if c.OnSelect != nil {
 			c.OnSelect(ns)
 		}
@@ -315,6 +382,10 @@ func (c *CardList[T]) pageRows() int {
 // (cur < 0) lands on the first row for an arrow, arrows step one card, pages
 // jump a viewport, Home/End go to the ends. The bool is false for a
 // non-navigation key (or an empty list), leaving the cursor untouched.
+//
+// A cursor left past the end (the model shrank under it) counts as standing
+// just after the last card, so a navigation key always returns an index in
+// [0, n) and OnSelect never receives one outside the model.
 func selectMove(cur, n, page int, code string) (int, bool) {
 	if n <= 0 {
 		return cur, false
@@ -324,24 +395,24 @@ func selectMove(cur, n, page int, code string) (int, bool) {
 		if cur < 0 {
 			return 0, true
 		}
-		return min(cur+1, n-1), true
+		return min(min(cur, n)+1, n-1), true
 	case "ArrowUp":
 		if cur < 0 {
 			return 0, true
 		}
-		return max(cur-1, 0), true
+		return max(min(cur, n)-1, 0), true
 	case "PageDown":
-		base := cur
+		base := min(cur, n)
 		if base < 0 {
 			base = 0
 		}
 		return min(base+page, n-1), true
 	case "PageUp":
-		base := cur
+		base := min(cur, n)
 		if base < 0 {
 			base = 0
 		}
-		return max(base-page, 0), true
+		return min(max(base-page, 0), n-1), true
 	case "Home":
 		return 0, true
 	case "End":

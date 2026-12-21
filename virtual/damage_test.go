@@ -40,7 +40,7 @@ func TestVirtualListReportsEachKindOfChange(t *testing.T) {
 		"Insert":       func() { m.Insert(0, 1) },
 		"RemoveAt":     func() { m.RemoveAt(0) },
 		"Move":         func() { m.Move(0, 2) },
-		"Set":          func() { m.Set(0, 3) },
+		"Set":          func() { first, _ := l.VisibleRange(); m.Set(first, 3) }, // a row in view
 		"Clear":        func() { m.Clear(); m.Append(make([]int, 30)...) },
 	}
 	for _, name := range []string{"ScrollTo", "ScrollBy", "ScrollByRows", "wheel", "Append", "Insert", "RemoveAt", "Move", "Set", "Clear"} {

@@ -4,7 +4,10 @@
 
 package toolkit
 
-import "strings"
+import (
+	"math"
+	"strings"
+)
 
 // Selection is a (start, end) range of TextView positions. Positions
 // are (line, col) pairs in rune coordinates -- same model the TextView
@@ -104,12 +107,14 @@ func DeleteSelection(lines []string, sel Selection) []string {
 // --- TextView selection API ----------------------------------------------
 
 // HasSelection reports whether the TextView's selection covers > 0
-// characters.
-func (t *TextView) HasSelection() bool { return !t.Selection().Get().IsEmpty() }
+// characters of the text. A selection lying wholly outside it covers none, so
+// this agrees with SelectionText and DeleteSelection.
+func (t *TextView) HasSelection() bool { return !t.clampedSel(t.Selection().Get()).IsEmpty() }
 
-// SelectionText returns the selected substring, or "".
+// SelectionText returns the selected substring, or "". A selection that reaches
+// outside the text gives the part inside it.
 func (t *TextView) SelectionText() string {
-	return SelectionText(t.lines, t.Selection().Get())
+	return SelectionText(t.lines, t.clampedSel(t.Selection().Get()))
 }
 
 // ClearSelection collapses the selection to (CursorLine, CursorCol).
@@ -122,26 +127,32 @@ func (t *TextView) ClearSelection() {
 // the cursor.
 func (t *TextView) SetSelection(sel Selection) { t.Selection().Set(sel) }
 
-// SelectAll selects the entire buffer + parks the cursor at its end.
+// SelectAll selects the entire buffer + parks the cursor at its end. When a
+// caret subscriber replaces the text meanwhile, the selection still covers the
+// new text, but the caret may stay on an earlier line of it.
 func (t *TextView) SelectAll() {
 	n := len(t.lines)
 	if n == 0 {
 		return
 	}
-	last := []rune(t.lines[n-1])
-	t.Selection().Set(Selection{0, 0, n - 1, len(last)})
+	// A subscriber of any of the three may replace the text, so each step measures
+	// the text as it is by then, and the selection, whose clamp needs no caret,
+	// comes last.
 	t.CursorLine().Set(n - 1)
-	t.CursorCol().Set(len(last))
+	_, col := t.clampedPos(t.CursorLine().Get(), math.MaxInt)
+	t.CursorCol().Set(col)
+	t.Selection().Set(t.clampedSel(Selection{0, 0, math.MaxInt, 0}))
 }
 
 // DeleteSelection removes the selected text + parks the cursor at
 // the deletion point. No-op when the selection is empty.
 func (t *TextView) DeleteSelection() {
-	sel := t.Selection().Get()
+	sel := t.clampedSel(t.Selection().Get())
 	if sel.IsEmpty() || t.Disabled().Get() {
 		return
 	}
 	t.pushUndo()
+	sel = t.clampedSel(sel) // OnHistory may have replaced the text
 	t.lines = DeleteSelection(t.lines, sel)
 	t.CursorLine().Set(sel.StartLine)
 	t.CursorCol().Set(sel.StartCol)
@@ -188,6 +199,7 @@ func (t *TextView) Paste(text string) {
 	if t.Disabled().Get() {
 		return
 	}
+	t.settleCaret()
 	if t.HasSelection() {
 		// DeleteSelection pushes undo; insertText below joins it into
 		// the same step (no separate push).

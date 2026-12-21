@@ -45,6 +45,14 @@ import (
 type Table struct {
 	Base
 	focusState
+	// Damager reports the table's own changes to the host: a selection move, a
+	// change of the multi-row selection (the whole table past eight rows) or an
+	// edit session damages the rows involved; a scroll, a sort, a column resize,
+	// a group or row expansion, a reorder, a drop indicator or a focus change
+	// the whole table. A host that edits Rows or Columns in place must call
+	// MarkDirty (or Scene.Invalidate) itself. The sink also carries the inline
+	// cell editor's own damage (see SetDamageSink).
+	Damager
 	// Columns are the header cells (title + optional pixel width).
 	// A zero Width means "auto" -- the column claims an equal share of
 	// whatever pixel budget is left after the fixed-Width columns.
@@ -306,6 +314,13 @@ type Table struct {
 	scrollX    *mvvm.Observable[int]
 	sortColumn *mvvm.Observable[int]
 	sortAsc    *mvvm.Observable[bool]
+
+	// selPrev is the row Selected held before its latest change, so the
+	// subscriber can damage the row the cursor left.
+	selPrev int
+	// lineMemo is the line list shared by the geometry questions of one damage
+	// report; nil outside it.
+	lineMemo []tableLine
 }
 
 // Selected is the 0-indexed highlighted row as a shared [mvvm.Observable]: a
@@ -318,9 +333,123 @@ type Table struct {
 // bare Table{} lazily inits it to 0.
 func (t *Table) Selected() *mvvm.Observable[int] {
 	if t.selected == nil {
-		t.selected = mvvm.NewObservable(0)
+		t.initSelected(0)
 	}
 	return t.selected
+}
+
+// initSelected creates the Selected observable and wires it to the damage sink:
+// only the row the cursor left and the row it reached change on screen (a move
+// that scrolls reports the whole table through the scroll observable).
+func (t *Table) initSelected(v int) {
+	t.selected = mvvm.NewObservable(v)
+	t.selPrev = v
+	t.selected.Subscribe(func(n int) {
+		old := t.selPrev
+		t.selPrev = n
+		if t.DamageSink() == nil {
+			return
+		}
+		// Both rows are located against one line list, built once: a grouped
+		// table would otherwise rebuild it for every geometry question.
+		t.lineMemo = t.lines()
+		t.markDataRow(old)
+		t.markDataRow(n)
+		t.lineMemo = nil
+	})
+}
+
+// initScroll, initScrollX, initSortColumn and initSortAsc create the other
+// observables; each reports the whole table damaged when it changes (a scroll
+// moves every row, a sort changes the header indicator and, with SelfSort, the
+// rows).
+func (t *Table) initScroll() {
+	t.scrollRow = mvvm.NewObservable(0)
+	t.scrollRow.Subscribe(func(int) { t.MarkDirty() })
+}
+
+func (t *Table) initScrollX() {
+	t.scrollX = mvvm.NewObservable(0)
+	t.scrollX.Subscribe(func(int) { t.MarkDirty() })
+}
+
+func (t *Table) initSortColumn(v int) {
+	t.sortColumn = mvvm.NewObservable(v)
+	t.sortColumn.Subscribe(func(int) { t.MarkDirty() })
+}
+
+func (t *Table) initSortAsc() {
+	t.sortAsc = mvvm.NewObservable(false)
+	t.sortAsc.Subscribe(func(bool) { t.MarkDirty() })
+}
+
+// rowRect is the widget-local rectangle Draw fills for data row i, and false
+// when that row is not on screen (out of range, hidden in a collapsed group, or
+// outside the scroll window). It mirrors Draw: below the header, the full width,
+// the last row cut at the bottom edge.
+func (t *Table) rowRect(i int) (Rect, bool) {
+	if t.DamageSink() == nil { // nobody to tell, so no rectangle to compute
+		return Rect{}, false
+	}
+	if i < 0 || i >= len(t.Rows) {
+		return Rect{}, false
+	}
+	vi := t.visualIndex(i)
+	rel := vi - t.clampScrollRow()
+	if vi < 0 || rel < 0 || rel >= t.bodyVisibleRows() {
+		return Rect{}, false
+	}
+	b := t.Bounds()
+	return localRowRect(b, scaled(TableHeaderHeight)+rel*t.rowH(), b.W, t.rowH())
+}
+
+// markDataRow reports data row i damaged, when it is on screen.
+func (t *Table) markDataRow(i int) {
+	if r, ok := t.rowRect(i); ok {
+		t.MarkDirtyRect(r)
+	}
+}
+
+// snapshotRowSet is a copy of the multi-row selection when the table has a sink
+// to report to, and nil (nothing to copy) when it has not.
+func (t *Table) snapshotRowSet() map[int]bool {
+	if t.DamageSink() == nil {
+		return nil
+	}
+	cp := make(map[int]bool, len(t.selectedRows))
+	for i := range t.selectedRows {
+		cp[i] = true
+	}
+	return cp
+}
+
+// markRowSetDiff reports the rows whose membership in the multi-row selection
+// differs from before (a snapshotRowSet), or the whole table when there are
+// more than maxRowReports of them.
+func (t *Table) markRowSetDiff(before map[int]bool) {
+	if changedRows(before, t.selectedRows) > maxRowReports {
+		t.MarkDirty()
+		return
+	}
+	for i := range before {
+		if !t.selectedRows[i] {
+			t.markDataRow(i)
+		}
+	}
+	for i := range t.selectedRows {
+		if !before[i] {
+			t.markDataRow(i)
+		}
+	}
+}
+
+// SetFocused records focus and, when it changed, reports the table damaged (the
+// focus ring).
+func (t *Table) SetFocused(focused bool) {
+	if t.focused != focused {
+		t.focused = focused
+		t.MarkDirty()
+	}
 }
 
 // ScrollRow is the 0-indexed body row painted at the top of the body (the
@@ -331,7 +460,7 @@ func (t *Table) Selected() *mvvm.Observable[int] {
 // body at row 0.
 func (t *Table) ScrollRow() *mvvm.Observable[int] {
 	if t.scrollRow == nil {
-		t.scrollRow = mvvm.NewObservable(0)
+		t.initScroll()
 	}
 	return t.scrollRow
 }
@@ -343,7 +472,7 @@ func (t *Table) ScrollRow() *mvvm.Observable[int] {
 // value (0) shows the columns from their left edge.
 func (t *Table) ScrollX() *mvvm.Observable[int] {
 	if t.scrollX == nil {
-		t.scrollX = mvvm.NewObservable(0)
+		t.initScrollX()
 	}
 	return t.scrollX
 }
@@ -356,7 +485,7 @@ func (t *Table) ScrollX() *mvvm.Observable[int] {
 // Table{} lazily inits it to 0.
 func (t *Table) SortColumn() *mvvm.Observable[int] {
 	if t.sortColumn == nil {
-		t.sortColumn = mvvm.NewObservable(0)
+		t.initSortColumn(0)
 	}
 	return t.sortColumn
 }
@@ -367,7 +496,7 @@ func (t *Table) SortColumn() *mvvm.Observable[int] {
 // Sets it. The zero value (false) is descending.
 func (t *Table) SortAsc() *mvvm.Observable[bool] {
 	if t.sortAsc == nil {
-		t.sortAsc = mvvm.NewObservable(false)
+		t.initSortAsc()
 	}
 	return t.sortAsc
 }
@@ -583,7 +712,7 @@ const tableEmptyPlaceholder = "(no data)"
 // starts at -1 (no row selected) so a freshly constructed Table
 // renders with plain zebra striping.
 func NewTable(cols []TableColumn, rows [][]string) *Table {
-	return &Table{
+	t := &Table{
 		Columns:       cols,
 		Rows:          rows,
 		dragRow:       -1,
@@ -592,15 +721,16 @@ func NewTable(cols []TableColumn, rows [][]string) *Table {
 		editCol:       -1,
 		extendTo:      -1,
 		GroupBy:       -1,
-		// Reactive state is MVVM-only: seed selected + sortColumn to -1 ("no
-		// selection" / "no sort"), the scroll offsets to 0 and the sort direction
-		// to false, matching the pre-migration field defaults.
-		selected:   mvvm.NewObservable(-1),
-		scrollRow:  mvvm.NewObservable(0),
-		scrollX:    mvvm.NewObservable(0),
-		sortColumn: mvvm.NewObservable(-1),
-		sortAsc:    mvvm.NewObservable(false),
 	}
+	// Reactive state is MVVM-only: seed selected + sortColumn to -1 ("no
+	// selection" / "no sort"), the scroll offsets to 0 and the sort direction
+	// to false, matching the pre-migration field defaults.
+	t.initSelected(-1)
+	t.initScroll()
+	t.initScrollX()
+	t.initSortColumn(-1)
+	t.initSortAsc()
+	return t
 }
 
 // Table is both a DragSource and a DropTarget for its own body rows --
@@ -1445,6 +1575,7 @@ func (t *Table) SetColumnWidth(col, w int) {
 		w = tableMinColumnWidth
 	}
 	t.Columns[col].Width = w
+	t.MarkDirty()
 	if t.OnColumnResize != nil {
 		t.OnColumnResize(col, w)
 	}
@@ -1674,6 +1805,9 @@ func (t *Table) lines() []tableLine {
 	if !t.useLineModel() {
 		return nil
 	}
+	if t.lineMemo != nil { // set only while a damage report locates its rows
+		return t.lineMemo
+	}
 	// emitRow appends row k's data line and, if it is expanded, its detail line.
 	emitRow := func(out []tableLine, k int) []tableLine {
 		out = append(out, tableLine{dataRow: k})
@@ -1682,7 +1816,7 @@ func (t *Table) lines() []tableLine {
 		}
 		return out
 	}
-	var out []tableLine
+	out := make([]tableLine, 0, len(t.Rows)+len(t.Rows)/2+2)
 	if t.grouped() {
 		i := 0
 		for i < len(t.Rows) {
@@ -1754,6 +1888,7 @@ func (t *Table) toggleGroup(val string) {
 		t.collapsed = map[string]bool{}
 	}
 	t.collapsed[val] = !t.collapsed[val]
+	t.MarkDirty()
 	t.ScrollRow().Set(t.clampScrollRow())
 }
 
@@ -1774,6 +1909,7 @@ func (t *Table) toggleExpand(row int) {
 	} else {
 		t.expanded[row] = true
 	}
+	t.MarkDirty()
 	t.ScrollRow().Set(t.clampScrollRow())
 }
 
@@ -2099,6 +2235,17 @@ func (t *Table) beginEditCursor() bool {
 	return false
 }
 
+// anchorRow is the cursor row (Selected) as the anchor of a range extension: a
+// cursor left past the end by a Rows that shrank is clamped to the last row, so
+// a Shift gesture never selects a row that no longer exists. -1 ("nothing
+// selected") stays -1 for the caller to seed.
+//
+// ⛔ Only the two Shift callers clamp. SelectRowRange and SetRowSelection stay
+// as they are: a caller may preselect rows before it assigns Rows.
+func (t *Table) anchorRow() int {
+	return min(t.Selected().Get(), len(t.Rows)-1)
+}
+
 // extendRowSelection grows the multi-row selection by one row in the arrow's
 // direction and moves the lead cursor (Selected) onto the newly entered row,
 // keeping it visible -- the keyboard analogue of Shift+click's range extend.
@@ -2106,11 +2253,16 @@ func (t *Table) beginEditCursor() bool {
 // lost; a move already at the top/bottom edge simply re-selects the same row.
 // Only reached while MultiSelect is on and Rows is non-empty.
 func (t *Table) extendRowSelection(code string) {
-	anchor := t.Selected().Get()
+	anchor := t.anchorRow()
 	end := t.extendTo
 	if end < 0 {
 		end = max(anchor, 0)
 	}
+	// The moving end is clamped like the anchor: Rows may have shrunk in the
+	// middle of this extension, and rovingIndex reads an end past the last row
+	// as "after the last row", so Shift+Up would land back on the last row
+	// instead of one above it.
+	end = min(end, len(t.Rows)-1)
 	// ⛔ Asked BEFORE the anchor is seeded. rovingIndex refuses an empty table
 	// and a key that means no movement, and asking it first is what makes a
 	// separate "is the table empty" guard unnecessary -- a guard that, sitting
@@ -2204,6 +2356,7 @@ func (t *Table) SelectedRows() []int {
 // only negative ones) clears the selection, same end state as
 // ClearRowSelection.
 func (t *Table) SetRowSelection(rows ...int) {
+	before := t.snapshotRowSet()
 	sel := make(map[int]bool, len(rows))
 	for _, r := range rows {
 		if r >= 0 {
@@ -2211,11 +2364,14 @@ func (t *Table) SetRowSelection(rows ...int) {
 		}
 	}
 	t.selectedRows = sel
+	t.markRowSetDiff(before)
 }
 
 // ClearRowSelection empties the multi-row selection set.
 func (t *Table) ClearRowSelection() {
+	before := t.snapshotRowSet()
 	t.selectedRows = nil
+	t.markRowSetDiff(before)
 }
 
 // ToggleRowSelect flips row i's membership in the selection set --
@@ -2233,6 +2389,7 @@ func (t *Table) ToggleRowSelect(i int) {
 	} else {
 		t.selectedRows[i] = true
 	}
+	t.markDataRow(i)
 }
 
 // SelectRowRange replaces the selection with the inclusive range
@@ -2248,11 +2405,13 @@ func (t *Table) SelectRowRange(a, b int) {
 	if a < 0 {
 		a = 0
 	}
+	before := t.snapshotRowSet()
 	sel := make(map[int]bool)
 	for i := a; i <= b; i++ {
 		sel[i] = true
 	}
 	t.selectedRows = sel
+	t.markRowSetDiff(before)
 }
 
 // rowAt returns the body row index whose vertical band contains
@@ -2354,6 +2513,25 @@ func (t *Table) beginEdit(row, col int) {
 	ed.Focus(true)
 	ed.OnCellSubmit(func() { t.commitEdit() })
 	t.editRow, t.editCol, t.editor, t.editErr = row, col, ed, nil
+	t.forwardEditor()
+	t.markDataRow(row)
+}
+
+// SetDamageSink attaches the host's sink and forwards the open inline cell
+// editor's damage (a caret blink, a keystroke) to it, in the table's
+// coordinates.
+func (t *Table) SetDamageSink(s DamageSink) {
+	t.Damager.SetDamageSink(s)
+	t.forwardEditor()
+}
+
+// forwardEditor wires the open editor to the table's sink when the editor is a
+// self-reporting widget (the stock text editor is; a custom CellEditor that is
+// not keeps repainting through the host's Invalidate).
+func (t *Table) forwardEditor() {
+	if r, ok := t.editor.(DamageReporter); ok {
+		forwardDamage(t, r)
+	}
 }
 
 // BeginEdit opens an inline editor over cell (row,col) programmatically -- the
@@ -2377,6 +2555,7 @@ func (t *Table) commitEdit() {
 	if rule := t.Columns[c].Validate; rule != nil {
 		if err := rule(v); err != nil {
 			t.editErr = err
+			t.markDataRow(r)
 			if t.OnCellEditRejected != nil {
 				t.OnCellEditRejected(r, c, v, err)
 			}
@@ -2387,6 +2566,13 @@ func (t *Table) commitEdit() {
 		t.Rows[r][c] = v
 	}
 	t.editRow, t.editCol, t.editor, t.editErr = -1, -1, nil, nil
+	// A committed value can change a row's height or a summary line, so a
+	// line-model table repaints whole; otherwise only the edited row.
+	if t.useLineModel() {
+		t.MarkDirty()
+	} else {
+		t.markDataRow(r)
+	}
 	if t.OnCellEdit != nil {
 		t.OnCellEdit(r, c, v)
 	}
@@ -2401,6 +2587,7 @@ func (t *Table) CommitEdit() { t.commitEdit() }
 // cancelEdit discards the open editor without touching Rows or firing
 // OnCellEdit, clearing any validation error.
 func (t *Table) cancelEdit() {
+	t.markDataRow(t.editRow)
 	t.editRow, t.editCol, t.editor, t.editErr = -1, -1, nil, nil
 }
 
@@ -2503,6 +2690,7 @@ func (t *Table) reorderRow(from, to int) {
 	t.Rows = append(t.Rows, nil)
 	copy(t.Rows[final+1:], t.Rows[final:])
 	t.Rows[final] = row
+	t.MarkDirty()
 
 	if sel := t.Selected().Get(); sel >= 0 {
 		t.Selected().Set(remapRowIndex(sel, from, final))
@@ -2668,6 +2856,7 @@ func (t *Table) applyRowOrder(order []int) {
 		t.expanded = remap
 	}
 	t.ScrollRow().Set(t.clampScrollRow())
+	t.MarkDirty()
 }
 
 // OnEvent implements header-click sorting, separator drag-resize, and
@@ -2698,6 +2887,7 @@ func (t *Table) OnEvent(ev Event) {
 		switch ev.Kind {
 		case EventChar:
 			t.editor.OnEvent(ev)
+			t.markDataRow(t.editRow)
 			return
 		case EventKeyDown:
 			if ev.Code == "Escape" {
@@ -2705,6 +2895,7 @@ func (t *Table) OnEvent(ev Event) {
 				return
 			}
 			t.editor.OnEvent(ev)
+			t.markDataRow(t.editRow)
 			return
 		case EventClick:
 			if t.rowAt(ev.Y) == t.editRow && t.columnAt(ev.X) == t.editCol {
@@ -2790,7 +2981,7 @@ func (t *Table) OnEvent(ev Event) {
 		}
 		switch {
 		case ev.Shift:
-			t.SelectRowRange(t.Selected().Get(), row)
+			t.SelectRowRange(t.anchorRow(), row)
 			// The mouse just placed the moving end: a Shift-arrow after a
 			// Shift-click continues from the clicked row, not from the anchor.
 			t.extendTo = row
@@ -2829,11 +3020,20 @@ func (t *Table) OnEvent(ev Event) {
 		if !t.reorderActive() {
 			return
 		}
-		t.dropIndicator = t.rowInsertIndexAt(ev.Y)
+		if d := t.rowInsertIndexAt(ev.Y); d != t.dropIndicator {
+			t.dropIndicator = d
+			t.MarkDirty()
+		}
 	case EventDragLeave:
-		t.dropIndicator = -1
+		if t.dropIndicator != -1 {
+			t.dropIndicator = -1
+			t.MarkDirty()
+		}
 	case EventDrop:
-		t.dropIndicator = -1
+		if t.dropIndicator != -1 {
+			t.dropIndicator = -1
+			t.MarkDirty()
+		}
 		if !t.reorderActive() {
 			return
 		}

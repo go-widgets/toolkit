@@ -5,6 +5,7 @@
 package toolkit
 
 import (
+	"reflect"
 	"testing"
 
 	"github.com/go-richdoc/richdoc"
@@ -68,20 +69,57 @@ func TestClickBelowContentPicksNearest(t *testing.T) {
 
 func TestInvalidCaretOperationsAreSafe(t *testing.T) {
 	// Driving every command from an out-of-range caret must not panic and must
-	// leave the document intact (exercises the defensive guards).
+	// leave the blocks of the document intact (exercises the defensive guards).
 	e := newSample()
-	before := richdoc.PlainText(e.docValue())
 	e.Caret().Set(DocPos{99, 0})
-	for _, code := range []string{"ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown", "Home", "End", "Backspace", "Delete", "Enter"} {
+	for _, code := range []string{"ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown", "Home", "End"} {
 		e.OnEvent(Event{Kind: EventKeyDown, Code: code})
 		e.Caret().Set(DocPos{99, 0})
 	}
-	e.ToggleStrong() // no selection + invalid caret -> styleAtCaret guard
+	// An editing key settles a stale caret into the document first (so the
+	// key is not dead after the document shrank); the guards behind it are
+	// driven directly.
+	stale := DocPos{99, 0}
+	for name, got := range map[string]DocPos{
+		"posLeft": e.posLeft(), "posRight": e.posRight(),
+		"posVert(-1)": e.posVert(-1), "posVert(1)": e.posVert(1),
+		"posHome": e.posHome(), "posEnd": e.posEnd(),
+	} {
+		if got != stale {
+			t.Errorf("%s from a stale caret = %v, want it left at %v", name, got, stale)
+		}
+	}
+	e.backspace()
+	e.deleteForward()
+	e.splitBlock()
+	e.Caret().Set(DocPos{99, 0}) // splitBlock moved it to a valid place
+	e.ToggleStrong()             // no selection + invalid caret -> styleAtCaret guard
 	e.SetBlockType(BlockH1)
 	e.ToggleList(false)
 	e.InsertText("z")
-	if richdoc.PlainText(e.docValue()) != before {
-		t.Errorf("invalid-caret ops mutated the document: %q -> %q", before, richdoc.PlainText(e.docValue()))
+	// The whole document, so that a style or a block type counts too. splitBlock
+	// opens a paragraph at the end; nothing else may change anything.
+	want := newSample().docValue()
+	want.Blocks = append(want.Blocks, richdoc.Paragraph{})
+	if got := e.docValue(); !reflect.DeepEqual(got, want) {
+		t.Errorf("document after the invalid-caret ops = %+v, want %+v", got, want)
+	}
+}
+
+// TestEnterWithAStaleCaretSplitsAtTheEnd: Enter settles a caret left past the
+// document first, so it opens a paragraph after the last one and the caret
+// follows it, instead of jumping back to the top of the document.
+func TestEnterWithAStaleCaretSplitsAtTheEnd(t *testing.T) {
+	e := NewRichEditor(richdoc.New().P(richdoc.Txt("one")).P(richdoc.Txt("two")).Doc())
+	e.SetBounds(Rect{X: 0, Y: 0, W: 240, H: 400})
+	n := len(e.docValue().Blocks)
+	e.Caret().Set(DocPos{99, 0})
+	e.OnEvent(Event{Kind: EventKeyDown, Code: "Enter"})
+	if got := len(e.docValue().Blocks); got != n+1 {
+		t.Errorf("blocks after Enter = %d, want %d", got, n+1)
+	}
+	if got, want := e.Caret().Get(), (DocPos{n, 0}); got != want {
+		t.Errorf("caret after Enter = %v, want %v", got, want)
 	}
 }
 

@@ -23,6 +23,7 @@ func (zeroFont) Draw(painter.Painter, int, int, string, RGBA) {}
 func newTestTerminal(t *testing.T, cols, rows int) (*Terminal, *[]string) {
 	t.Helper()
 	term := NewTerminal(1, 1, 50)
+	term.SetPadding(0) // padding has its own tests (terminal_padding_test.go)
 	var got []string
 	term.OnInput = func(s string) { got = append(got, s) }
 	term.SetBounds(Rect{W: cols * GlyphAdvance(), H: rows * GlyphHeight()})
@@ -32,6 +33,7 @@ func newTestTerminal(t *testing.T, cols, rows int) (*Terminal, *[]string) {
 func TestTerminalFitsBoundsAndResizes(t *testing.T) {
 	var sizes [][2]int
 	term := NewTerminal(80, 24, 10)
+	term.SetPadding(0)
 	term.OnResize = func(c, r int) { sizes = append(sizes, [2]int{c, r}) }
 	term.SetBounds(Rect{W: 10*GlyphAdvance() + 3, H: 4 * GlyphHeight()})
 	if c, r := term.Screen().Size(); c != 10 || r != 4 {

@@ -31,7 +31,7 @@ func (s *Spreadsheet) OnEvent(ev Event) {
 	if s.editor != nil {
 		switch ev.Kind {
 		case EventChar:
-			s.editor.OnEvent(ev)
+			s.editor.OnEvent(ev) // its own damage is forwarded: its cell
 			return
 		case EventKeyDown:
 			switch ev.Code {
@@ -67,8 +67,7 @@ func (s *Spreadsheet) OnEvent(ev Event) {
 			return
 		}
 		if ref, ok := s.cellAt(ev.X, ev.Y); ok {
-			s.cur = ref
-			s.ensureVisible()
+			s.setCursor(ref)
 		}
 	case EventMouseDrag:
 		gv, okv := s.vscrollGeom()
@@ -132,8 +131,7 @@ func (s *Spreadsheet) moveCursor(dCol, dRow int) {
 	if row >= s.model.Rows() {
 		row = s.model.Rows() - 1
 	}
-	s.cur = formula.Ref{Col: col, Row: row}
-	s.ensureVisible()
+	s.setCursor(formula.Ref{Col: col, Row: row})
 }
 
 // BeginEdit opens an inline editor over the active cell, seeded with its current
@@ -154,6 +152,17 @@ func (s *Spreadsheet) openEditor(seed string) {
 	e.Font = s.Font
 	e.SetFocused(true)
 	s.editor = e
+	// Sized now, not at the next Draw, so the damage it forwards is its cell.
+	e.SetBounds(s.cellRect(s.cur.Col, s.cur.Row))
+	forwardDamage(s, e)
+	s.markEditor()
+}
+
+// SetDamageSink attaches the host's sink and forwards the cell editor's damage
+// (a caret blink, a keystroke) to it, in the sheet's coordinates.
+func (s *Spreadsheet) SetDamageSink(d DamageSink) {
+	s.Damager.SetDamageSink(d)
+	forwardDamage(s, s.editor)
 }
 
 // CommitEdit stores the open editor's text into the active cell (recomputing
@@ -167,7 +176,9 @@ func (s *Spreadsheet) commitEdit() {
 	}
 	raw := s.editor.Text().Get()
 	s.editor = nil
-	s.model.SetCell(s.cur, raw)
+	if !s.setModelCell(s.cur, raw) {
+		s.markEditor() // the editor overlay is gone though the value did not change
+	}
 	if s.OnCellChange != nil {
 		s.OnCellChange(s.cur, raw)
 	}
@@ -177,4 +188,9 @@ func (s *Spreadsheet) commitEdit() {
 // edit is open.
 func (s *Spreadsheet) CancelEdit() { s.cancelEdit() }
 
-func (s *Spreadsheet) cancelEdit() { s.editor = nil }
+func (s *Spreadsheet) cancelEdit() {
+	if s.editor != nil {
+		s.editor = nil
+		s.markEditor()
+	}
+}

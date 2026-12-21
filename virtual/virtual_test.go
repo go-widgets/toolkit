@@ -5,6 +5,7 @@
 package virtual
 
 import (
+	"math/bits"
 	"runtime"
 	"testing"
 
@@ -298,19 +299,110 @@ func benchScroll(b *testing.B, variable bool) {
 func BenchmarkScrollUniform(b *testing.B) { benchScroll(b, false) }
 func BenchmarkScrollFenwick(b *testing.B) { benchScroll(b, true) }
 
-func TestFenwickWithinFactorOfUniform(t *testing.T) {
-	ru := testing.Benchmark(BenchmarkScrollUniform)
-	rf := testing.Benchmark(BenchmarkScrollFenwick)
-	if ru.N == 0 || rf.N == 0 || ru.NsPerOp() == 0 {
-		t.Fatalf("benchmarks did not run: uniform=%v fenwick=%v", ru, rf)
+// poisoned is a value no height sum can equal: a lookup whose answer depends
+// on it answers wrongly. (A scan that merely reads it and then ignores it is
+// not caught.) It fits an int on 32-bit targets.
+const poisoned = -1 << 30
+
+// TestVariableScrollFrameIsIndexed guards a scroll frame with variable heights
+// without a clock: no answer may depend on the stored row heights (so none comes
+// from a scan of them), RowHeight must not be called, the frame must allocate
+// nothing, and answers must match an untouched twin.
+func TestVariableScrollFrameIsIndexed(t *testing.T) {
+	calls := 0
+	h := func(i int) int { calls++; return 10 + (i%7)*3 }
+	mk := func() *VirtualList[int] {
+		v := NewVirtualList[int](mvvm.NewObservableList[int](intItems(100_000)...), h,
+			func(painter.Painter, *toolkit.Theme, toolkit.Rect, int, int) {})
+		v.SetBounds(toolkit.Rect{W: 300, H: 1000})
+		v.VisibleRange()
+		return v
 	}
-	ratio := float64(rf.NsPerOp()) / float64(ru.NsPerOp())
-	t.Logf("scroll tick: uniform=%d ns/op  fenwick=%d ns/op  ratio=%.2fx",
-		ru.NsPerOp(), rf.NsPerOp(), ratio)
-	// The O(log n) Fenwick path must stay within a small constant factor of the
-	// O(1) uniform path on a representative scroll frame (headroom for CI noise).
-	if ratio > 6.0 {
-		t.Fatalf("Fenwick scroll %.2fx uniform, want ≤ 6x", ratio)
+	ref, got := mk(), mk()
+	for i := range got.idx.heights {
+		got.idx.heights[i] = poisoned // a frame's answer must not depend on a row height
+	}
+	ref.ScrollTo(ref.idx.total / 2)
+	got.ScrollTo(got.idx.total / 2)
+	calls = 0
+	for k := 0; k < 20; k++ {
+		ref.ScrollByRows(1)
+		got.ScrollByRows(1)
+		rf, rc := ref.VisibleRange()
+		gf, gc := got.VisibleRange()
+		if rf != gf || rc != gc {
+			t.Fatalf("frame %d: (%d,%d) want (%d,%d)", k, gf, gc, rf, rc)
+		}
+	}
+	if a := testing.AllocsPerRun(20, func() { got.ScrollByRows(1); got.VisibleRange() }); a != 0 {
+		t.Errorf("allocs = %v", a)
+	}
+	if calls != 0 {
+		t.Errorf("RowHeight calls = %d", calls)
+	}
+}
+
+// TestFenwickLookupReadsOnlyItsLogPath replaces a wall-clock ratio against the
+// uniform path (flaky under emulation). A lookup is O(log n) exactly when it
+// reads O(log n) entries, so the test lets prefix and locate read ONLY the tree
+// nodes the Fenwick descent visits (at most log2(n)+1 of them) and overwrites
+// every other node, and the per-row heights, with a poisoned value. The answers
+// must still match the unpoisoned index. A linear scan of the heights or of the
+// tree reads a poisoned entry and answers wrongly, at any machine speed.
+func TestFenwickLookupReadsOnlyItsLogPath(t *testing.T) {
+	for _, n := range []int{10, 1000, 100_000, 1_000_000} {
+		idx := buildIndex(n, func(i int) int { return 10 + (i%7)*3 })
+		if idx.uniform {
+			t.Fatalf("n=%d: index is uniform", n)
+		}
+		// poisoned copy of idx whose fen keeps only the nodes in keep.
+		restrict := func(keep []int) *heightIndex {
+			cp := *idx
+			cp.heights = make([]int, len(idx.heights))
+			for i := range cp.heights {
+				cp.heights[i] = poisoned
+			}
+			cp.fen = make([]int, len(idx.fen))
+			for i := range cp.fen {
+				cp.fen[i] = poisoned
+			}
+			for _, k := range keep {
+				cp.fen[k] = idx.fen[k]
+			}
+			return &cp
+		}
+		maxPath := bits.Len(uint(n)) + 1
+		for _, row := range []int{1, 2, 3, n / 3, n / 2, n - 1, n, 1<<(bits.Len(uint(n))-1) - 1} {
+			var keep []int
+			for i := row; i > 0; i -= i & -i {
+				keep = append(keep, i)
+			}
+			if len(keep) > maxPath {
+				t.Fatalf("n=%d row=%d: path of %d nodes, over %d", n, row, len(keep), maxPath)
+			}
+			if got, want := restrict(keep).prefix(row), idx.prefix(row); got != want {
+				t.Fatalf("n=%d: prefix(%d) = %d reading only its path, want %d", n, row, got, want)
+			}
+		}
+		for _, off := range []int{1, 7, idx.total / 3, idx.total / 2, idx.total - 1} {
+			// the reference descent, over the true tree, lists the nodes it reads.
+			var keep []int
+			pos, rem := 0, off
+			for k := 1 << (bits.Len(uint(n)) - 1); k > 0; k >>= 1 {
+				if next := pos + k; next <= n {
+					keep = append(keep, next)
+					if idx.fen[next] <= rem {
+						pos, rem = next, rem-idx.fen[next]
+					}
+				}
+			}
+			if len(keep) > maxPath {
+				t.Fatalf("n=%d off=%d: descent of %d nodes, over %d", n, off, len(keep), maxPath)
+			}
+			if got := restrict(keep).locate(off); got != pos {
+				t.Fatalf("n=%d: locate(%d) = %d reading only its path, want %d", n, off, got, pos)
+			}
+		}
 	}
 }
 

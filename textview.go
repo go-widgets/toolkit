@@ -133,6 +133,19 @@ type TextView struct {
 	// next caret move damages it (to erase the old caret) along with the new one.
 	dmgLine, dmgCol int
 
+	// caretBand, when non-nil, paints a band only behind the caret's line, under
+	// RowBackground. bandOnCaret says whether it is on: a caret move then damages
+	// two bands instead of the whole view. It is private so that the exported
+	// RowBackground stays the host's own, opaque hook (a move repaints the whole
+	// view while one is set).
+	caretBand   func(lineIndex int) (RGBA, bool)
+	bandOnCaret func() bool
+
+	// overlayOnCaret, when non-nil and true, says an overlay positioned from the
+	// caret (the CodeEditor's completion popup) is showing: a caret move then
+	// repaints the whole view, so the overlay's old place is not left stale.
+	overlayOnCaret func() bool
+
 	// undo/redo hold point-in-time snapshots taken before each
 	// mutating edit (see pushUndo). Ports the go-widgets/tui
 	// TextEditor's undo model: one snapshot per mutation (no
@@ -321,6 +334,7 @@ func (t *TextView) sync() {
 	t.rev++
 	t.marked = false // any edit ends a composition; SetMarkedInput re-marks after
 	t.reanchorAnnotations()
+	t.clampSelectionToBuffer()
 	t.refreshPreferredHeight()
 	t.Text().Set(strings.Join(t.lines, "\n"))
 	// A Text() created by the line above holds the new value already, so its
@@ -341,6 +355,9 @@ func (t *TextView) adopt(s string) {
 		t.lines = strings.Split(s, "\n")
 	}
 	t.reanchorAnnotations()
+	// The selection first: moving the caret notifies its subscribers, and one
+	// that reads SelectionText must not see a selection past the new text.
+	t.clampSelectionToBuffer()
 	t.clampCursorToBuffer()
 	t.refreshPreferredHeight()
 }
@@ -359,6 +376,74 @@ func (t *TextView) clampCursorToBuffer() {
 	t.clampCol()
 }
 
+// clampSelectionToBuffer pulls the selection and the mouse anchor back inside
+// the buffer after it was replaced or edited under them. Both are (line, rune
+// column) positions, so a SetText to a shorter text left them past the end and
+// SelectionText / DeleteSelection sliced past the line. Every path that replaces
+// the buffer ends in sync or adopt, which is why the clamp lives here and not in
+// each gesture that reads the anchor (minimap press, mouse drag).
+func (t *TextView) clampSelectionToBuffer() {
+	if len(t.lines) == 0 {
+		return
+	}
+	t.selAnchorLine, t.selAnchorCol = t.clampedPos(t.selAnchorLine, t.selAnchorCol)
+	t.Selection().Set(t.clampedSel(t.Selection().Get()))
+}
+
+// clampedSel returns the part of s that exists in the buffer, its start before
+// its end; the zero Selection when the buffer has no line.
+//
+// Whoever slices the lines by the selection reads it through here. An edit
+// changes the lines, then moves the caret, which notifies subscribers, and only
+// its sync clamps the stored selection: until then the stored one may name text
+// that is gone. SetSelection also stores whatever the host gives it.
+func (t *TextView) clampedSel(s Selection) Selection {
+	if len(t.lines) == 0 {
+		return Selection{}
+	}
+	sl, sc := t.clampedPos(s.StartLine, s.StartCol)
+	el, ec := t.clampedPos(s.EndLine, s.EndCol)
+	return SelectionRange(sl, sc, el, ec)
+}
+
+// clampedPos returns (line, col) pinned to a position that exists in the buffer.
+//
+// A line past the end goes to the END of the last line, not to its old column on
+// it: two ends in document order must stay in order, and (0,5)-(1,0) clamped
+// column by column onto a 2-rune last line came out as (0,2)-(0,0).
+func (t *TextView) clampedPos(line, col int) (int, int) {
+	last := len(t.lines) - 1
+	if line > last {
+		return last, len([]rune(t.lines[last]))
+	}
+	line = max(0, line)
+	return line, max(0, min(col, len([]rune(t.lines[line]))))
+}
+
+// settleCaret puts the caret on a position that exists in the buffer, giving a
+// buffer without a line (a zero TextView) its first one. CursorLine and CursorCol
+// are the host's to set, so the caret may be anywhere: keys, typing, Paste and the
+// completion popup run this before they read the caret.
+func (t *TextView) settleCaret() {
+	if len(t.lines) == 0 {
+		t.lines = []string{""}
+		t.MarkDirty() // the gutter numbers the new line
+	}
+	l, c := t.clampedPos(t.CursorLine().Get(), t.CursorCol().Get())
+	t.CursorLine().Set(l)
+	// That notified, and a subscriber may have replaced the text.
+	_, c = t.clampedPos(t.CursorLine().Get(), c)
+	t.CursorCol().Set(c)
+}
+
+// caret returns the caret's position in the text. An edit reads it here each time
+// it needs it: OnHistory and the subscribers of Text and of the caret run in the
+// middle of an edit, and may have moved the caret out or replaced the text since
+// [TextView.settleCaret]. The buffer must have a line.
+func (t *TextView) caret() (line, col int) {
+	return t.clampedPos(t.CursorLine().Get(), t.CursorCol().Get())
+}
+
 // maxUndo caps the undo history so a long editing session can't grow
 // the snapshot stack without bound.
 const maxUndo = 200
@@ -372,11 +457,16 @@ type tvSnapshot struct {
 	sel   Selection
 }
 
-// snapshot captures the current buffer + cursor + selection.
+// snapshot captures the current buffer + cursor + selection. It records the caret
+// inside the text: the host may have put it outside, and may call Undo or Redo
+// itself, so no key has settled it.
 func (t *TextView) snapshot() tvSnapshot {
-	cp := make([]string, len(t.lines))
-	copy(cp, t.lines)
-	return tvSnapshot{lines: cp, line: t.CursorLine().Get(), col: t.CursorCol().Get(), sel: t.Selection().Get()}
+	s := tvSnapshot{lines: make([]string, len(t.lines)), sel: t.Selection().Get()}
+	copy(s.lines, t.lines)
+	if len(t.lines) > 0 {
+		s.line, s.col = t.caret()
+	}
+	return s
 }
 
 // restore replaces the buffer + cursor + selection with s. It does not publish;
@@ -471,6 +561,8 @@ func (t *TextView) SetText(s string) {
 	} else {
 		t.lines = strings.Split(s, "\n")
 	}
+	// Before the caret moves: its subscribers may read the selection.
+	t.clampSelectionToBuffer()
 	t.CursorLine().Set(0)
 	t.CursorCol().Set(0)
 	t.sync()
@@ -530,6 +622,11 @@ func (t *TextView) Draw(p painter.Painter, theme *Theme) {
 	// text area: two clip pushes per frame instead of per row, and A/C never
 	// overlap B/D so the picture is the same.
 	rowA := func(i, y int) {
+		if t.caretBand != nil {
+			if bg, ok := t.caretBand(i); ok {
+				fillRect(p, r.X+1, y-lineGap()/2, r.W-2, lineH, bg)
+			}
+		}
 		if t.RowBackground != nil {
 			if bg, ok := t.RowBackground(i); ok {
 				fillRect(p, r.X+1, y-lineGap()/2, r.W-2, lineH, bg)
@@ -777,6 +874,7 @@ func (t *TextView) onEvent(ev Event) {
 		// the commit result — clear the preview BEFORE inserting so
 		// the buffer + display stay consistent.
 		t.composition = ""
+		t.settleCaret()
 		if ev.Code != "" {
 			t.pushUndo()
 		}
@@ -797,7 +895,8 @@ func (t *TextView) onEvent(ev Event) {
 
 // handleKey runs the per-key navigation + delete operations.
 func (t *TextView) handleKey(code string) {
-	cl, cc := t.CursorLine().Get(), t.CursorCol().Get()
+	t.settleCaret()
+	cl, cc := t.caret()
 	switch code {
 	case "Backspace":
 		if cc > 0 || cl > 0 {
@@ -840,7 +939,8 @@ func (t *TextView) handleKey(code string) {
 	}
 }
 
-// insertText inserts s at the cursor; "\n" inside s splits lines.
+// insertText inserts s at the cursor; "\n" inside s splits lines. The caller has
+// settled the caret, before its undo step.
 func (t *TextView) insertText(s string) {
 	if s == "" {
 		return
@@ -850,10 +950,11 @@ func (t *TextView) insertText(s string) {
 			t.splitLine()
 			continue
 		}
-		cl, cc := t.CursorLine().Get(), t.CursorCol().Get()
+		cl, cc := t.caret()
 		runes := []rune(t.lines[cl])
 		runes = append(runes[:cc], append([]rune{ch}, runes[cc:]...)...)
 		t.lines[cl] = string(runes)
+		t.CursorLine().Set(cl)
 		t.CursorCol().Set(cc + 1)
 	}
 	t.sync()
@@ -862,7 +963,7 @@ func (t *TextView) insertText(s string) {
 // splitLine breaks the current line at the cursor + moves the
 // cursor to col 0 of the new line.
 func (t *TextView) splitLine() {
-	cl, cc := t.CursorLine().Get(), t.CursorCol().Get()
+	cl, cc := t.caret()
 	cur := []rune(t.lines[cl])
 	left := string(cur[:cc])
 	right := string(cur[cc:])
@@ -875,10 +976,11 @@ func (t *TextView) splitLine() {
 
 // backspace removes the char before the cursor (or merges lines).
 func (t *TextView) backspace() {
-	cl, cc := t.CursorLine().Get(), t.CursorCol().Get()
+	cl, cc := t.caret()
 	if cc > 0 {
 		runes := []rune(t.lines[cl])
 		t.lines[cl] = string(append(runes[:cc-1], runes[cc:]...))
+		t.CursorLine().Set(cl)
 		t.CursorCol().Set(cc - 1)
 		t.sync()
 		return
@@ -887,29 +989,30 @@ func (t *TextView) backspace() {
 		return // at buffer start; nothing to delete
 	}
 	prev := []rune(t.lines[cl-1])
-	t.CursorCol().Set(len(prev))
 	t.lines[cl-1] = string(prev) + t.lines[cl]
 	t.lines = append(t.lines[:cl], t.lines[cl+1:]...)
+	t.CursorCol().Set(len(prev)) // notifies, so after the lines are whole again
 	t.CursorLine().Set(cl - 1)
 	t.sync()
 }
 
 // cursorLeft handles the wrap-to-previous-line case.
 func (t *TextView) cursorLeft() {
-	cl, cc := t.CursorLine().Get(), t.CursorCol().Get()
+	cl, cc := t.caret()
 	if cc > 0 {
 		t.CursorCol().Set(cc - 1)
 		return
 	}
 	if cl > 0 {
+		end := len([]rune(t.lines[cl-1])) // read before the line's subscribers run
 		t.CursorLine().Set(cl - 1)
-		t.CursorCol().Set(len([]rune(t.lines[cl-1])))
+		t.CursorCol().Set(end)
 	}
 }
 
 // cursorRight handles the wrap-to-next-line case.
 func (t *TextView) cursorRight() {
-	cl, cc := t.CursorLine().Get(), t.CursorCol().Get()
+	cl, cc := t.caret()
 	line := []rune(t.lines[cl])
 	if cc < len(line) {
 		t.CursorCol().Set(cc + 1)
@@ -1118,9 +1221,6 @@ func (t *TextView) CaretPixel(line, col int) (x, y int) {
 // clampCol clamps CursorCol to the current line's rune length, used
 // after ArrowUp / ArrowDown lands on a shorter line.
 func (t *TextView) clampCol() {
-	cl := t.CursorLine().Get()
-	maxCol := len([]rune(t.lines[cl]))
-	if t.CursorCol().Get() > maxCol {
-		t.CursorCol().Set(maxCol)
-	}
+	_, col := t.caret()
+	t.CursorCol().Set(col)
 }

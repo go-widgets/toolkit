@@ -68,6 +68,12 @@ type ListBox struct {
 	// next SetBounds/Draw to re-lay the rows out.
 	Sections []ListSection
 
+	// kids/kidRows cache the sectioned accessibility proxies [ListBox.Children]
+	// returns, rebuilt only when Sections changes (see kidsFresh).
+	kids       []Widget
+	kidProxies []*isoProxy // the proxies in kids as built; kids is compared against it
+	kidRows    []lbRow
+
 	// RowHeight is the height of a row in LOGICAL pixels, multiplied by
 	// [MetricScale] when drawn and hit-tested, like every other size here;
 	// default 18 via NewListBox. It used to hold device pixels fixed at
@@ -78,6 +84,10 @@ type ListBox struct {
 	// selection is MVVM-only: it lives in an unexported Observable exposed via
 	// [ListBox.Selected]; there is no settable Selected field.
 	selectedRow *mvvm.Observable[int]
+
+	// selPrev is the value selectedRow held before its latest change, so the
+	// subscriber can report the row the cursor left as well as the one it reached.
+	selPrev     int
 	OnActivate  func(idx int)
 	MultiSelect bool // enable Ctrl/Shift multi-row selection
 
@@ -148,6 +158,9 @@ type ListBox struct {
 
 	// sbDrag tracks an in-progress drag of the vertical scrollbar thumb.
 	sbDrag scrollDrag
+
+	// seen is the public fields as of the previous CheckFields (fieldcheck.go).
+	seen listFields
 }
 
 // NewListBox builds a ListBox containing items. Selected starts at
@@ -171,7 +184,136 @@ func NewListBox(items []string) *ListBox {
 // list, the only region either can change.
 func (l *ListBox) initSelected(v int) {
 	l.selectedRow = mvvm.NewObservable(v)
-	l.selectedRow.Subscribe(func(int) { l.MarkDirty() })
+	l.selPrev = v
+	l.selectedRow.Subscribe(func(n int) {
+		// Only the row the cursor left and the row it reached change on screen.
+		// A move that scrolls reports the whole list through the scroll observable.
+		old := l.selPrev
+		l.selPrev = n
+		l.markItemRow(old)
+		l.markItemRow(n)
+	})
+}
+
+// maxRowReports is how many changed rows a selection edit reports one by one;
+// past it the whole list is reported (the host unions them into one rectangle
+// anyway, so many small reports buy nothing).
+const maxRowReports = 8
+
+// itemVisualRow maps a selectable item index to its visual row (the row index
+// the scroll window counts in), or -1 when i is not a listed item. In sectioned
+// mode each section's header row above it is counted, with no allocation.
+func (l *ListBox) itemVisualRow(i int) int {
+	if i < 0 {
+		return -1
+	}
+	if !l.sectioned() {
+		if i >= len(l.Items) {
+			return -1
+		}
+		return i
+	}
+	v := 0
+	for s := range l.Sections {
+		sec := &l.Sections[s]
+		if sec.Title != "" {
+			v++
+		}
+		if i < len(sec.Items) {
+			return v + i
+		}
+		i -= len(sec.Items)
+		v += len(sec.Items)
+	}
+	return -1
+}
+
+// rowRect is the widget-local rectangle Draw fills for visual row v, and false
+// when v is outside the scroll window (nothing of it is on screen). It mirrors
+// Draw: the full content width, minus the scrollbar gutter while overflowing,
+// and the last row cut at the bottom edge.
+func (l *ListBox) rowRect(v int) (Rect, bool) {
+	if l.DamageSink() == nil { // nobody to tell, so no rectangle to compute
+		return Rect{}, false
+	}
+	vr := l.visibleRows()
+	rel := v - l.clampedScrollRow()
+	if v < 0 || vr <= 0 || rel < 0 || rel >= vr {
+		return Rect{}, false
+	}
+	b := l.Bounds()
+	rh := l.rowHeight()
+	w := b.W
+	if l.rowCount() > vr {
+		w -= scrollGutter()
+	}
+	y := rel * rh
+	h := min(rh, b.H-y)
+	if w <= 0 || h <= 0 {
+		return Rect{}, false
+	}
+	return Rect{X: 0, Y: y, W: w, H: h}, true
+}
+
+// markItemRow reports the row of item i damaged, when it is on screen.
+func (l *ListBox) markItemRow(i int) {
+	if r, ok := l.rowRect(l.itemVisualRow(i)); ok {
+		l.MarkDirtyRect(r)
+	}
+}
+
+// markSelectionDiff reports the rows whose membership in the selection set
+// differs between before and after, or the whole list when there are many.
+func (l *ListBox) markSelectionDiff(before, after map[int]bool) {
+	// An unhosted list walks nothing: both sets read as empty.
+	before, after = l.reportable(before), l.reportable(after)
+	if changedRows(before, after) > maxRowReports {
+		l.MarkDirty()
+		return
+	}
+	for i := range before {
+		if !after[i] {
+			l.markItemRow(i)
+		}
+	}
+	for i := range after {
+		if !before[i] {
+			l.markItemRow(i)
+		}
+	}
+}
+
+// reportable is set itself when the list has a sink to report to, and nil
+// (nothing to walk) when it has not.
+func (l *ListBox) reportable(set map[int]bool) map[int]bool {
+	if l.DamageSink() == nil {
+		return nil
+	}
+	return set
+}
+
+// changedRows counts the rows whose membership differs between before and
+// after, stopping once the count passes maxRowReports (the caller only asks
+// whether it did).
+func changedRows(before, after map[int]bool) int {
+	n := 0
+	for i := range before {
+		if !after[i] {
+			n++
+			if n > maxRowReports {
+				return n
+			}
+		}
+	}
+	for i := range after {
+		if !before[i] {
+			n++
+			if n > maxRowReports {
+				return n
+			}
+		}
+	}
+	return n
 }
 
 func (l *ListBox) initScroll() {
@@ -620,6 +762,17 @@ func (l *ListBox) handleKey(ev Event) {
 	}
 }
 
+// anchorRow is the range anchor a Shift gesture starts from: Selected, held
+// inside the rows. After Items shrank, Selected can still be past the end, and a
+// range from there would be empty (or end past the rows); the last row takes its
+// place. -1 (no anchor) stays -1.
+//
+// ⛔ Only the two Shift callers clamp. SelectRange and SetSelection stay as they
+// are: a caller may preselect rows before it assigns Items.
+func (l *ListBox) anchorRow() int {
+	return min(l.Selected().Get(), l.itemCount()-1)
+}
+
 // extendSelection answers Shift + a movement key: it moves the extension's
 // other end by whatever that key means and reselects the range from the anchor
 // to there, scrolling the END into view.
@@ -633,7 +786,7 @@ func (l *ListBox) handleKey(ev Event) {
 // becomes the anchor, so the first Shift-ArrowDown selects rows 0 and 1 rather
 // than doing nothing.
 func (l *ListBox) extendSelection(code string) {
-	anchor := l.Selected().Get()
+	anchor := l.anchorRow()
 	if anchor < 0 {
 		if l.itemCount() <= 0 {
 			return
@@ -645,6 +798,10 @@ func (l *ListBox) extendSelection(code string) {
 	if end < 0 {
 		end = anchor
 	}
+	// Clamped like the anchor: Items may have shrunk in the middle of this
+	// extension, and rovingIndex reads an end past the last row as "after the
+	// last row".
+	end = min(end, l.itemCount()-1)
 	next, ok := rovingIndex(end, l.itemCount(), l.visibleRows(), code)
 	if !ok {
 		return
@@ -674,9 +831,10 @@ func (l *ListBox) SelectAll() {
 	for i := 0; i < n; i++ {
 		set[i] = true
 	}
+	old := l.selected
 	l.selected = set
 	l.extendTo = -1
-	l.MarkDirty()
+	l.markSelectionDiff(old, set)
 }
 
 // activateCursor fires the same selection + OnActivate a plain click on the
@@ -764,7 +922,7 @@ func (l *ListBox) onClick(ev Event) {
 	if l.MultiSelect {
 		switch {
 		case ev.Shift:
-			l.SelectRange(l.Selected().Get(), idx)
+			l.SelectRange(l.anchorRow(), idx)
 			// The mouse just placed the moving end: a Shift-arrow after a
 			// Shift-click continues from the clicked row, not from the anchor.
 			l.extendTo = idx
@@ -940,6 +1098,7 @@ func (l *ListBox) moveItem(from, to int) int {
 	out = append(out, item)
 	out = append(out, rest[target:]...)
 	l.Items = out
+	l.noteItems() // the drop reports its own damage
 	return target
 }
 
@@ -972,15 +1131,17 @@ func (l *ListBox) SetSelection(indices ...int) {
 		}
 		set[i] = true
 	}
+	old := l.selected
 	l.selected = set
-	l.MarkDirty()
+	l.markSelectionDiff(old, set)
 }
 
 // ClearSelection empties the selection set. Selected (the
 // anchor/cursor row) is left untouched.
 func (l *ListBox) ClearSelection() {
+	old := l.selected
 	l.selected = nil
-	l.MarkDirty()
+	l.markSelectionDiff(old, nil)
 }
 
 // ToggleSelect flips row i's membership in the selection set.
@@ -997,7 +1158,7 @@ func (l *ListBox) ToggleSelect(i int) {
 	} else {
 		l.selected[i] = true
 	}
-	l.MarkDirty()
+	l.markItemRow(i)
 }
 
 // SelectRange selects the inclusive range of rows between a and b
@@ -1018,8 +1179,9 @@ func (l *ListBox) SelectRange(a, b int) {
 	for i := a; i <= b; i++ {
 		set[i] = true
 	}
+	old := l.selected
 	l.selected = set
-	l.MarkDirty()
+	l.markSelectionDiff(old, set)
 }
 
 // --- Sectioned navigation lists -----------------------------------------
@@ -1280,25 +1442,82 @@ func (l *ListBox) scrollToSelectedSectioned() {
 // The proxies are non-visual — they are never laid out or painted, only the
 // accessibility walk reads them. A flat ListBox holds no child widgets, so this
 // returns nil and its accessibility is unchanged.
+//
+// The returned slice and its proxies are cached: they are reused and updated in
+// place (bounds, "selected" marker) between calls while Sections is unchanged,
+// and replaced when it changes. Callers must not retain them across calls nor
+// modify them, and the UI must be driven from a single goroutine.
 func (l *ListBox) Children() []Widget {
 	if !l.sectioned() {
 		return nil
 	}
+	if !l.kidsFresh() {
+		rows := l.sectionRows()
+		l.kidRows = rows
+		l.kids = make([]Widget, len(rows))
+		l.kidProxies = make([]*isoProxy, len(rows))
+		for i, row := range rows {
+			var pr *isoProxy
+			if row.header {
+				pr = &isoProxy{info: A11yInfo{Role: RoleHeading, Name: row.text}, id: "header:" + row.text}
+			} else {
+				pr = &isoProxy{info: A11yInfo{Role: RoleListItem, Name: row.text}, id: "item:" + row.text}
+			}
+			l.kidProxies[i] = pr
+			l.kids[i] = pr
+		}
+	}
+	// Geometry and the selected marker change without the rows changing, so
+	// they are refreshed in place on every call (no allocation).
 	r := l.Bounds()
 	rh := l.rowHeight()
 	start := l.clampedScrollRow()
 	sel := l.Selected().Get()
-	var out []Widget
-	for i, row := range l.sectionRows() {
-		y := r.Y + (i-start)*rh
-		var pr *isoProxy
-		if row.header {
-			pr = &isoProxy{info: A11yInfo{Role: RoleHeading, Name: row.text}, id: "header:" + row.text}
-		} else {
-			pr = &isoProxy{info: A11yInfo{Role: RoleListItem, Name: row.text, Value: stateValue(row.item == sel, "selected")}, id: "item:" + row.text}
+	for i, row := range l.kidRows {
+		pr := l.kidProxies[i]
+		if !row.header {
+			pr.info.Value = stateValue(row.item == sel, "selected")
 		}
-		pr.SetBounds(Rect{X: r.X, Y: y, W: r.W, H: rh})
-		out = append(out, pr)
+		pr.SetBounds(Rect{X: r.X, Y: r.Y + (i-start)*rh, W: r.W, H: rh})
 	}
-	return out
+	return l.kids
+}
+
+// kidsFresh reports whether the cached accessibility proxies still describe
+// the current Sections: it walks Sections against the cached rows without
+// allocating, so an edit to a title or an item (Sections is a public field)
+// is noticed on the very next call.
+func (l *ListBox) kidsFresh() bool {
+	if len(l.kids) != len(l.kidRows) || len(l.kidProxies) != len(l.kids) {
+		return false
+	}
+	i, idx := 0, 0
+	for s := range l.Sections {
+		sec := &l.Sections[s]
+		if sec.Title != "" {
+			if i >= len(l.kidRows) || !l.kidRows[i].header || l.kidRows[i].text != sec.Title {
+				return false
+			}
+			i++
+		}
+		for _, it := range sec.Items {
+			if i >= len(l.kidRows) || l.kidRows[i].header || l.kidRows[i].text != it || l.kidRows[i].item != idx {
+				return false
+			}
+			i++
+			idx++
+		}
+	}
+	if i != len(l.kidRows) {
+		return false
+	}
+	// A caller that wrote into the returned slice (a nil, a foreign widget, or
+	// one of our proxies moved to another slot) leaves a slot that is not the
+	// proxy we put there: compare by identity and rebuild rather than trust it.
+	for j, k := range l.kids {
+		if k != Widget(l.kidProxies[j]) {
+			return false
+		}
+	}
+	return true
 }

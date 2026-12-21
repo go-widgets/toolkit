@@ -16,6 +16,7 @@ import "github.com/go-widgets/painter"
 // a wasmbox app that has no JS file picker access.
 type FileChooser struct {
 	Base
+	Damager
 	Root      *TreeNode
 	ListFiles func(dir *TreeNode) []string
 	OnAccept  func(path string)
@@ -81,6 +82,14 @@ func NewFileChooser(root *TreeNode, listFiles func(dir *TreeNode) []string) *Fil
 		}
 	}
 	return f
+}
+
+// SetDamageSink attaches the host's sink and forwards the file list's and the
+// path entry's damage to it, in the chooser's coordinates.
+func (f *FileChooser) SetDamageSink(s DamageSink) {
+	f.Damager.SetDamageSink(s)
+	forwardDamage(f, f.list)
+	forwardDamage(f, f.pathEntry)
 }
 
 // SetBounds positions the child widgets at the chosen split.

@@ -319,14 +319,12 @@ func (c *ComboBox) OnEvent(ev Event) {
 			// popover if it was closed), clamped to the last match, and scroll
 			// the window to keep it visible past the fold.
 			c.Open().Set(true)
-			if n := len(c.Filtered()); c.highlight < n-1 {
-				c.highlight++
-			}
+			// Both arrows start from highlightRow, the row the user sees
+			// highlighted, not from an index left past a list that shrank.
+			c.highlight = min(c.highlightRow()+1, max(len(c.Filtered())-1, 0))
 			c.scrollHighlightIntoView()
 		case "ArrowUp":
-			if c.highlight > 0 {
-				c.highlight--
-			}
+			c.highlight = max(c.highlightRow()-1, 0)
 			c.scrollHighlightIntoView()
 		case "Enter":
 			// Commit the highlighted match (which defaults to the first, so a

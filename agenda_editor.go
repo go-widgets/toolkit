@@ -56,6 +56,15 @@ func (a *Agenda) EditEvent(i int) {
 	a.editorOpen = true
 	a.editEntry = NewEntry(a.Events[i].Title)
 	a.editEntry.SetFocused(true)
+	forwardDamage(a, a.editEntry)
+	a.MarkDirty()
+}
+
+// SetDamageSink attaches the host's sink and forwards the inline editor's damage
+// (a caret blink, a keystroke) to it, in the agenda's coordinates.
+func (a *Agenda) SetDamageSink(s DamageSink) {
+	a.Damager.SetDamageSink(s)
+	forwardDamage(a, a.editEntry)
 }
 
 // Editing returns the index of the event whose editor is open, or -1 when no
@@ -223,6 +232,7 @@ func (a *Agenda) EditorKey(code string) {
 		a.commitEdit()
 	case "Escape":
 		a.editorOpen = false
+		a.MarkDirty()
 	default:
 		a.editEntry.OnEvent(Event{Kind: EventKeyDown, Code: code})
 	}
@@ -238,4 +248,5 @@ func (a *Agenda) commitEdit() {
 		}
 	}
 	a.editorOpen = false
+	a.MarkDirty()
 }

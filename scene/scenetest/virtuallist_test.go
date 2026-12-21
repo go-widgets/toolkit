@@ -57,6 +57,47 @@ func TestVirtualListReportsItsOwnDamage(t *testing.T) {
 	})
 }
 
+// Replacing an item repaints its row only when the height holds, and the whole
+// view when RowHeight reads the item and the height changes (variable heights).
+func TestVirtualListReplaceReportsItsRow(t *testing.T) {
+	items := make([]int, 30)
+	for i := range items {
+		items[i] = i
+	}
+	l, m := newVirtualList(items)
+	root := newBox(Rect{X: 0, Y: 0, W: 100, H: 80}, grey, l)
+	scenetest.SelfReportOracle(t, root, 100, 80, nil, []func(){
+		func() { m.Set(0, 200) },
+		func() { m.Set(3, 201) },
+		func() { m.Set(29, 202) }, // out of view
+		func() { l.ScrollBy(9) },
+		func() { m.Set(0, 203) }, // cut at the top
+		func() { m.Set(5, 204) },
+		func() { m.Set(7, 205) },  // cut at the bottom
+		func() { m.Set(28, 206) }, // out of view
+	})
+}
+
+func TestVirtualListReplaceChangingHeightReportsItsDamage(t *testing.T) {
+	m := mvvm.NewObservableList(make([]int, 30)...)
+	l := virtual.NewVirtualList(m,
+		func(i int) int { return 12 + m.At(i)%5*4 },
+		func(p painter.Painter, _ *toolkit.Theme, r toolkit.Rect, i int, item int) {
+			p.FillRect(r, toolkit.RGB(uint8(40+item*7%200), uint8(i*29%255), 90))
+		})
+	l.SetBounds(Rect{X: 5, Y: 5, W: 90, H: 70})
+	root := newBox(Rect{X: 0, Y: 0, W: 100, H: 80}, grey, l)
+	scenetest.SelfReportOracle(t, root, 100, 80, nil, []func(){
+		func() { m.Set(2, 3) }, // height 12 -> 24
+		func() { m.Set(2, 3) }, // same height again: row only
+		func() { m.Set(2, 5) }, // 24 -> 12 (5%5=0)
+		func() { l.ScrollBy(30) },
+		func() { m.Set(0, 4) },  // taller row above the viewport
+		func() { m.Set(10, 2) }, // in view, taller
+		func() { m.Set(10, 7) }, // same height class, row only
+	})
+}
+
 // A VirtualList that does not move reports nothing, and a scroll tick adds no
 // allocation of its own to Render once warm.
 func TestVirtualListScrollRenderZeroAlloc(t *testing.T) {

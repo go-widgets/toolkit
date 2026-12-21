@@ -159,7 +159,7 @@ func defaultWordChar(r rune) bool {
 // ("", CursorCol), which prefix-matches every candidate.
 func (c *CodeEditor) currentWord() (word string, start int) {
 	isWord := c.wordCharFn()
-	line, col := c.CursorLine().Get(), c.CursorCol().Get()
+	line, col := c.caret()
 	runes := []rune(c.lines[line])
 	start = col
 	for start > 0 && isWord(runes[start-1]) {
@@ -206,6 +206,7 @@ func (c *CodeEditor) openOrRefreshCompletion() {
 		c.closeCompletion()
 		return
 	}
+	c.settleCaret()
 	word, start := c.currentWord()
 	filtered := filterCompletions(c.CompletionSource(c.lines, c.CursorLine().Get(), c.CursorCol().Get()), word)
 	if len(filtered) == 0 {
@@ -311,24 +312,33 @@ func (c *CodeEditor) scrollCompletion(delta int) {
 // [compWordStart, CursorCol) with its InsertText (or Label) — places the caret
 // at the "$0" marker if present else after the inserted text, and closes the
 // popup. A no-op on an empty list.
+//
+// The host may have moved the caret, replaced the text or set the selection
+// since the popup opened, so all three are settled first and the word is the one
+// before the caret as it is now, after the undo step has run the host's OnHistory.
 func (c *CodeEditor) acceptCompletion() {
+	c.settleCaret()
+	c.clampCompSel()
 	if len(c.compItems) == 0 {
 		c.closeCompletion()
 		return
 	}
-	it := c.compItems[c.CompletionSelection().Get()]
+	// clampCompSel notified, and a subscriber may have moved the selection again.
+	it := c.compItems[clampInt(c.CompletionSelection().Get(), 0, len(c.compItems)-1)]
 	insert := it.InsertText
 	if insert == "" {
 		insert = it.Label
 	}
 	body, caretOff := parseSnippet(insert)
 	c.pushUndo()
-	line := c.CursorLine().Get()
+	_, c.compWordStart = c.currentWord()
+	line, col := c.caret()
 	runes := []rune(c.lines[line])
 	before := runes[:c.compWordStart]
-	after := runes[c.CursorCol().Get():]
+	after := runes[col:]
 	merged := append(append(append([]rune{}, before...), []rune(body)...), after...)
 	c.lines[line] = string(merged)
+	c.CursorLine().Set(line)
 	c.CursorCol().Set(c.compWordStart + caretOff)
 	c.sync() // publish the edit onto the Text() Observable (OnChange's successor)
 	c.closeCompletion()

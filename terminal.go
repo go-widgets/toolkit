@@ -34,9 +34,11 @@ import (
 type Terminal struct {
 	Base
 	focusState
+	Damager
 
 	// Palette overrides the 16 standard colours; an entry left zero (A==0)
-	// keeps xterm's default for that index.
+	// keeps xterm's default for that index. Changing it is not reported: call
+	// MarkDirty afterwards (as after writing to Screen() directly).
 	Palette [16]RGBA
 
 	// OnInput receives the bytes the user typed (keys, pastes).
@@ -51,6 +53,11 @@ type Terminal struct {
 	// from the font). Set by SetCellSize.
 	pinW, pinH int
 
+	// padPx is the SetPadding override in logical pixels, in force when padSet.
+	padPx  int
+	padSet bool
+	padDev int // the device-pixel gap the grid was last fitted with
+
 	screen  *vt.Screen
 	offset  *mvvm.Observable[int]
 	bounded bool
@@ -60,6 +67,14 @@ type Terminal struct {
 	selA, selB vt.Pos
 	cellW      int
 	cellH      int
+
+	// writing is set while Write moves the scroll offset itself: that move keeps
+	// the view on the lines it shows, so Write reports the cells that changed
+	// instead of the whole widget. snap / snapNext / dmgLo / dmgHi are the
+	// buffers of that comparison, reused between writes.
+	writing        bool
+	snap, snapNext termSnap
+	dmgLo, dmgHi   []int
 }
 
 // NewTerminal returns a terminal over a new cols x rows screen keeping
@@ -82,18 +97,38 @@ func (t *Terminal) Screen() *vt.Screen {
 func (t *Terminal) ScrollOffset() *mvvm.Observable[int] {
 	if t.offset == nil {
 		t.offset = mvvm.NewObservable(0)
+		// Every line moves when the view scrolls, unless Write did it to stay put.
+		t.offset.Subscribe(func(int) {
+			if !t.writing {
+				t.MarkDirty()
+			}
+		})
 	}
 	return t.offset
 }
 
 // Write feeds program output to the screen. A view scrolled back stays on
 // the lines it shows; a view at the bottom follows the output.
+//
+// When the terminal is hosted, the cells the output changed (and the cursor's
+// old and new cell) are reported as one rectangle per changed row; output that
+// moves every row (a scroll) reports the whole widget. A host that writes to
+// [Terminal.Screen] directly must call MarkDirty itself.
 func (t *Terminal) Write(p []byte) (int, error) {
 	s := t.Screen()
+	hosted := t.DamageSink() != nil
+	if hosted {
+		t.capture(&t.snap)
+	}
 	before := s.ScrollbackLen()
+	t.writing = true
 	n, err := s.Write(p)
 	if off := t.ScrollOffset().Get(); off > 0 {
 		t.ScrollOffset().Set(min(off+s.ScrollbackLen()-before, s.ScrollbackLen()))
+	}
+	t.writing = false
+	if hosted {
+		t.markWritten()
 	}
 	return n, err
 }
@@ -113,7 +148,11 @@ func (t *Terminal) Selection() string {
 }
 
 // ClearSelection drops the selection.
-func (t *Terminal) ClearSelection() { t.hasSel, t.selecting = false, false }
+func (t *Terminal) ClearSelection() {
+	old := t.selState()
+	t.hasSel, t.selecting = false, false
+	t.markSelection(old)
+}
 
 // Copy puts the selection on the clipboard and reports whether there was one.
 func (t *Terminal) Copy() bool {
@@ -163,9 +202,13 @@ func (t *Terminal) send(s string) {
 // SetBounds places the terminal and refits the grid to as many cells as
 // the bounds hold (at least 1 x 1), telling OnResize when that changes it.
 func (t *Terminal) SetBounds(r Rect) {
+	old := t.Bounds()
 	t.Base.SetBounds(r)
 	t.bounded = true
 	t.refit()
+	if old.W != r.W || old.H != r.H { // a pure move is tracked by the scene
+		t.MarkDirty()
+	}
 }
 
 // SetCellSize pins an explicit per-cell pixel size, overriding the
@@ -178,6 +221,7 @@ func (t *Terminal) SetCellSize(w, h int) {
 	if t.bounded {
 		t.refit()
 	}
+	t.MarkDirty()
 }
 
 // SetFont sets this terminal's own font (any [Font], e.g. an OpenType face
@@ -189,7 +233,49 @@ func (t *Terminal) SetFont(f Font) *Base {
 	if t.bounded {
 		t.refit()
 	}
+	t.MarkDirty()
 	return &t.Base
+}
+
+// DefaultTerminalPadding is the logical-pixel gap a Terminal leaves between
+// its frame and the cell grid on every side until SetPadding says otherwise.
+const DefaultTerminalPadding = 8
+
+// maxTerminalPadding bounds SetPadding (logical pixels) so the scaled gap
+// cannot overflow the fit arithmetic.
+const maxTerminalPadding = 1024
+
+// SetPadding sets the gap, in logical pixels (scaled like every other metric,
+// by [MetricScale] and the touch density), between the widget's edge and the
+// cell grid, at most 1024; 0 draws the grid flush against the frame and a
+// negative value restores [DefaultTerminalPadding]. Once bounds are
+// established the grid is refitted at once and OnResize told if its size
+// changed, as a resize would. The gap in force is resolved when the grid is
+// fitted (SetBounds, SetFont, SetCellSize, SetPadding), with the cell size,
+// and is capped so that at least one cell still fits.
+func (t *Terminal) SetPadding(px int) {
+	t.padPx, t.padSet = min(max(px, 0), maxTerminalPadding), px >= 0
+	if t.bounded {
+		t.refit()
+	}
+	t.MarkDirty()
+}
+
+// SetFocused records focus and, when it changed, reports the terminal damaged
+// (the focus ring).
+func (t *Terminal) SetFocused(focused bool) {
+	if t.focused != focused {
+		t.focusState.SetFocused(focused)
+		t.MarkDirty()
+	}
+}
+
+// padding is the device-pixel gap between the frame and the grid.
+func (t *Terminal) padding() int {
+	if t.padSet {
+		return scaled(t.padPx)
+	}
+	return scaled(DefaultTerminalPadding)
 }
 
 // CellWidth is the pixel width of one cell (0 before SetBounds).
@@ -202,6 +288,15 @@ func (t *Terminal) CellHeight() int { return t.cellH }
 // positive, else the font's advance and height) and refits the grid to the
 // bounds, telling OnResize when that changes the grid.
 func (t *Terminal) refit() {
+	oc, or := t.Screen().Size()
+	ow, oh, op := t.cellW, t.cellH, t.padDev
+	t.fit()
+	if nc, nr := t.Screen().Size(); nc != oc || nr != or || t.cellW != ow || t.cellH != oh || t.padDev != op {
+		t.MarkDirty() // every cell moved
+	}
+}
+
+func (t *Terminal) fit() {
 	r := t.Bounds()
 	t.cellW, t.cellH = t.pinW, t.pinH
 	if t.cellW <= 0 {
@@ -213,7 +308,13 @@ func (t *Terminal) refit() {
 	if t.cellW <= 0 || t.cellH <= 0 {
 		return
 	}
-	cols, rows := max(r.W/t.cellW, 1), max(r.H/t.cellH, 1)
+	// Resolved here, with the cell size, so Draw and posAt use the padding the
+	// grid was fitted with even if the metric scale changed since.
+	// Never more than leaves room for one cell, so the grid is not pushed
+	// outside the box (a cell larger than the box already was).
+	pad := max(min(t.padding(), min(r.W-t.cellW, r.H-t.cellH)/2), 0)
+	t.padDev = pad
+	cols, rows := max((r.W-2*pad)/t.cellW, 1), max((r.H-2*pad)/t.cellH, 1)
 	s := t.Screen()
 	if c, rw := s.Size(); c == cols && rw == rows {
 		return
@@ -322,8 +423,10 @@ func (t *Terminal) Draw(p painter.Painter, theme *Theme) {
 	s := t.Screen()
 	cols, rows := s.Size()
 	first := s.ScrollbackLen() - t.ScrollOffset().Get()
+	pad := t.padDev
 	cx, cy, vis := s.Cursor()
 	vis = vis && t.ScrollOffset().Get() == 0
+	clr, canClip := p.(painter.Clipper)
 	for row := 0; row < rows; row++ {
 		line := s.Line(first + row)
 		for col := 0; col < len(line) && col < cols; col++ {
@@ -335,12 +438,20 @@ func (t *Terminal) Draw(p painter.Painter, theme *Theme) {
 			if vis && col == cx && row == cy {
 				fg, bg = bg, fg
 			}
-			x, y := r.X+col*t.cellW, r.Y+row*t.cellH
+			x, y := r.X+pad+col*t.cellW, r.Y+pad+row*t.cellH
 			if bg != bg0 {
 				fillRect(p, x, y, t.cellW, t.cellH, bg)
 			}
 			if c.Rune != 0 && c.Rune != ' ' && c.Attr&vt.Conceal == 0 {
+				// A glyph never leaves its own cell, whatever the font's metrics
+				// say: the damage of one cell is then exact.
+				if canClip {
+					clr.PushClip(painter.Rect{X: x, Y: y, W: t.cellW, H: t.cellH})
+				}
 				t.drawText(p, x, y, runeText(c.Rune), fg)
+				if canClip {
+					clr.PopClip()
+				}
 			}
 			if c.Attr&vt.Underline != 0 {
 				fillRect(p, x, y+t.cellH-1, t.cellW, 1, fg)
@@ -424,8 +535,9 @@ func (t *Terminal) ClaimsKey(ev Event) bool {
 func (t *Terminal) posAt(x, y int) vt.Pos {
 	s := t.Screen()
 	cols, rows := s.Size()
-	col := min(max(x/max(t.cellW, 1), 0), cols-1)
-	row := min(max(y/max(t.cellH, 1), 0), rows-1)
+	pad := t.padDev
+	col := min(max((x-pad)/max(t.cellW, 1), 0), cols-1)
+	row := min(max((y-pad)/max(t.cellH, 1), 0), rows-1)
 	return vt.Pos{Line: s.ScrollbackLen() - t.ScrollOffset().Get() + row, Col: col}
 }
 
@@ -434,6 +546,12 @@ func (t *Terminal) OnEvent(ev Event) {
 	if t.Disabled().Get() {
 		return
 	}
+	old := t.selState()
+	t.onEvent(ev)
+	t.markSelection(old)
+}
+
+func (t *Terminal) onEvent(ev Event) {
 	switch ev.Kind {
 	case EventChar:
 		if ev.Code == "" {

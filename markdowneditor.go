@@ -25,6 +25,10 @@ const markdownEditorDividerW = 1
 // so the rendered pane never drifts from the edited buffer.
 type MarkdownEditor struct {
 	Base
+	Damager
+
+	// fwdSource is the Source last wired to forward its damage.
+	fwdSource *TextView
 
 	// Source is the editable Markdown-source pane.
 	Source *TextView
@@ -99,7 +103,57 @@ func (m *MarkdownEditor) syncPreview() {
 	if m.Source == nil || m.Preview == nil {
 		return
 	}
-	m.Preview.Source = m.Source.Text().Get()
+	if t := m.Source.Text().Get(); t != m.Preview.Source {
+		m.Preview.Source = t
+		// The preview is not a reporting widget: damage its pane here (local
+		// coordinates) so a keystroke in Source repaints the rendered text too.
+		pr, b := m.previewRect(), m.Bounds()
+		m.MarkDirtyRect(Rect{X: pr.X - b.X, Y: pr.Y - b.Y, W: pr.W, H: pr.H})
+	}
+}
+
+// forwardSource keeps Source reporting into the editor's sink. Source is a public
+// field, so it may have been replaced: the previous one is detached (only if the
+// sink it holds is ours) and the current one attached.
+//
+// Source has no setter: a replacement is picked up by the next SetDamageSink,
+// Draw or OnEvent (replacing the field needs an Invalidate to repaint anyway),
+// and damage the new Source reports before that is not forwarded.
+//
+// Called every hosted frame, so the steady state (same Source, already wired to
+// this editor) returns before building a new OffsetSink: zero allocations.
+func (m *MarkdownEditor) forwardSource() {
+	if m.Source != nil && m.Source == m.fwdSource && m.DamageSink() != nil {
+		if o, ok := m.Source.DamageSink().(OffsetSink); ok && o.Parent == damageHost(m) && o.Child == interface{ Bounds() Rect }(m.Source) {
+			return
+		}
+	}
+	if old := m.fwdSource; old != nil && old != m.Source {
+		if o, ok := old.DamageSink().(OffsetSink); ok && o.Parent == damageHost(m) {
+			old.SetDamageSink(nil)
+		}
+	}
+	m.fwdSource = m.Source
+	forwardDamage(m, m.Source)
+}
+
+// SetDamageSink attaches the host's sink and forwards Source's damage (a
+// keystroke, a caret blink, a selection) to it, in the editor's coordinates.
+func (m *MarkdownEditor) SetDamageSink(s DamageSink) {
+	m.Damager.SetDamageSink(s)
+	m.forwardSource()
+}
+
+// SetBounds records bounds and places both panes, so a child report maps to the
+// right rectangle before the first Draw.
+func (m *MarkdownEditor) SetBounds(r Rect) {
+	m.Base.SetBounds(r)
+	if m.Source != nil {
+		m.Source.SetBounds(m.sourceRect())
+	}
+	if m.Preview != nil {
+		m.Preview.SetBounds(m.previewRect())
+	}
 }
 
 // split resolves the effective split fraction, defaulting to 0.5 for any
@@ -141,6 +195,7 @@ func (m *MarkdownEditor) previewRect() Rect {
 func (m *MarkdownEditor) Draw(p painter.Painter, theme *Theme) {
 	r := m.Bounds()
 	sr, pr := m.sourceRect(), m.previewRect()
+	m.forwardSource()
 	if m.Source != nil {
 		m.Source.SetBounds(sr)
 		m.Source.Draw(p, theme)
@@ -170,6 +225,7 @@ func (m *MarkdownEditor) OnEvent(ev Event) {
 	r := m.Bounds()
 	sr := m.sourceRect()
 	m.Source.SetBounds(sr)
+	m.forwardSource()
 	if ev.Kind == EventClick {
 		sx, sy := ev.X+r.X, ev.Y+r.Y
 		if !sr.Contains(sx, sy) {

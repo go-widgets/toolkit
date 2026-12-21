@@ -34,6 +34,25 @@ type DamageReporter interface {
 	DamageSink() DamageSink
 }
 
+// FieldChecker is an optional interface for a [DamageReporter] whose PUBLIC
+// FIELDS change how it looks: assigning `entry.Placeholder = "x"` runs no widget
+// code, so nothing could report it. A scene host calls CheckFields once per
+// frame, before it paints, for every widget it hosts; the widget compares the
+// appearance-affecting fields with the copy it kept at the previous call and
+// calls MarkDirty when one differs. The first call only records the baseline.
+//
+// CheckFields must not allocate in the steady state and must be cheap: it runs
+// on every frame for every hosted widget. Like [DamageSink] it is for the UI
+// thread only. It adds no obligation to [DamageReporter], which is unchanged.
+//
+// Limits of the comparison, which an implementation documents for its fields:
+// a slice field is compared by length and first-element address, so writing an
+// element in place is NOT seen; a func field is compared only against nil, so
+// replacing one func by another is NOT seen. In both cases the caller calls
+// MarkDirty. A child of a composite that the scene cannot reach through
+// Children() is not polled either: the composite must poll it itself.
+type FieldChecker interface{ CheckFields() }
+
 // Damager is embedded by a widget to report its own damage. Its zero value is
 // "not hosted": MarkDirty and MarkDirtyRect are then one nil check, with no
 // allocation, so a widget used outside a damage-aware host pays nothing.
@@ -57,7 +76,7 @@ type Damager struct{ sink DamageSink }
 // widget that embeds Damager a [DamageReporter].
 func (d *Damager) SetDamageSink(s DamageSink) {
 	if s != nil {
-		if v := reflect.ValueOf(s); v.Kind() == reflect.Pointer && v.IsNil() {
+		if isNilPointer(s) {
 			s = nil
 		}
 	}
@@ -85,6 +104,12 @@ func (d *Damager) MarkDirtyRect(r Rect) {
 	}
 }
 
+// isNilPointer reports whether v, a non-nil interface, wraps a nil pointer.
+func isNilPointer(v any) bool {
+	rv := reflect.ValueOf(v)
+	return rv.Kind() == reflect.Pointer && rv.IsNil()
+}
+
 // OffsetSink is the sink a composite hands to ONE of its self-reporting
 // sub-widgets. It moves the sub-widget's report into the composite's own
 // coordinates (adding the offset of Child.Bounds() from Parent.Bounds()) and
@@ -95,6 +120,14 @@ func (d *Damager) MarkDirtyRect(r Rect) {
 // rectangle BEFORE the offset is added: offset on its own would turn it into a
 // non-zero origin with no size, which a scene drops. A sub-widget with no size
 // yet reports the whole composite.
+//
+// The zero value is "not hosted", like a zero [Damager]: a nil Parent (an
+// untyped nil or a typed nil pointer) makes Damage a no-op, and a nil Child
+// (same two forms) reports the whole composite, as for a sub-widget with no
+// size. OffsetSink itself allocates nothing in either case (the parent's sink
+// may, when it receives the whole-composite report). Like [Damager.SetDamageSink]
+// it recognises a nil interface and a nil pointer; a nil value of another kind
+// (a map or func type with methods) is not handled.
 type OffsetSink struct {
 	Parent interface {
 		DamageReporter
@@ -103,10 +136,40 @@ type OffsetSink struct {
 	Child interface{ Bounds() Rect }
 }
 
+// damageHost is what a composite offers [forwardDamage]: it reports damage and
+// has bounds.
+type damageHost interface {
+	DamageReporter
+	Bounds() Rect
+}
+
+// forwardDamage wires the self-reporting child c of the composite parent: while
+// the parent is hosted (its sink is non-nil) the child reports through an
+// [OffsetSink] into the parent's coordinates, otherwise it is detached. A nil c
+// (or a typed nil pointer) is ignored. A composite calls it from its own
+// SetDamageSink and again whenever it creates or replaces a child.
+func forwardDamage(parent damageHost, c DamageReporter) {
+	if c == nil || isNilPointer(c) {
+		return
+	}
+	if parent.DamageSink() == nil {
+		c.SetDamageSink(nil)
+		return
+	}
+	c.SetDamageSink(OffsetSink{Parent: parent, Child: c.(interface{ Bounds() Rect })})
+}
+
 // Damage implements [DamageSink].
 func (o OffsetSink) Damage(r Rect) {
+	if o.Parent == nil || isNilPointer(o.Parent) {
+		return
+	}
 	dst := o.Parent.DamageSink()
 	if dst == nil {
+		return
+	}
+	if o.Child == nil || isNilPointer(o.Child) {
+		dst.Damage(Rect{})
 		return
 	}
 	pb, cb := o.Parent.Bounds(), o.Child.Bounds()
