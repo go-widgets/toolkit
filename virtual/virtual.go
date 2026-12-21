@@ -314,7 +314,8 @@ func (v *VirtualList[T]) rowHeightFn() func(i int) int {
 // After Close it never subscribes. A closed list hears no model change, so an
 // index kept from an earlier read may no longer match the model (a removal
 // would leave rows the model no longer has); it is rebuilt on every read
-// instead.
+// instead, which costs one RowHeight call per row and may allocate. The
+// allocation-free steady state above holds for an open list only.
 func (v *VirtualList[T]) ensure() {
 	if v.closed {
 		v.idx = buildIndex(v.modelLen(), v.rowHeightFn())
@@ -421,8 +422,9 @@ func (v *VirtualList[T]) ScrollByRows(delta int) {
 
 // VisibleRange returns the index of the first visible row and the number of
 // rows that intersect the viewport (including the partially-visible top and
-// bottom rows). It is O(1) for uniform heights and O(log n) otherwise, and
-// allocation-free, so it is safe to call every scroll tick.
+// bottom rows). On an open list it is O(1) for uniform heights and O(log n)
+// otherwise, and allocation-free, so it is safe to call every scroll tick. On a
+// closed list it first rebuilds the height index (see [VirtualList.Close]).
 func (v *VirtualList[T]) VisibleRange() (first, count int) {
 	v.ensure()
 	if v.idx.n == 0 || v.idx.total <= 0 {
@@ -554,7 +556,7 @@ func (v *VirtualList[T]) MarkRowDirty(i int) {
 // bounds it pushes a clip rect (if the painter supports Clipper) so the
 // partially-visible trailing (and leading) row is clipped to the viewport edge.
 func (v *VirtualList[T]) Draw(p painter.Painter, th *toolkit.Theme) {
-	v.ensure()
+	first, count := v.VisibleRange() // runs ensure: one index build per Draw
 	r := v.Bounds()
 	if r.W <= 0 || r.H <= 0 || v.idx.n == 0 || v.Render == nil {
 		return
@@ -571,7 +573,6 @@ func (v *VirtualList[T]) Draw(p painter.Painter, th *toolkit.Theme) {
 		}
 	}
 
-	first, count := v.VisibleRange()
 	y := r.Y + v.idx.prefix(first) - off
 	for k := 0; k < count; k++ {
 		i := first + k
