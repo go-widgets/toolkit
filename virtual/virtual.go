@@ -823,11 +823,17 @@ func (g *VirtualGrid[T]) VisibleRange() (first, count int) {
 // the top-left visible cell's item index: it shifts that index by an
 // insert/remove at or above it, then restores the offset to the row the same
 // item now lands on (preserving the sub-row remainder). A Reset scrolls to the
-// top. When the grid has no usable geometry yet the offset is simply left to be
-// clamped on the next read.
+// top, with or without geometry. When the grid has no usable geometry yet the
+// offset of any other change is simply left to be clamped on the next read,
+// unless the model is now empty: the item it pointed at is gone, so the grid
+// goes back to the top. The Reset is tested by kind, not by length: another
+// subscriber may refill the model before this one hears of the Reset.
 func (g *VirtualGrid[T]) onChange(ev mvvm.ListEvent[T]) {
 	c := g.cols()
 	ch := g.CellSize.H
+	if ev.Kind == mvvm.ListReset || g.modelLen() == 0 {
+		g.anchor, g.ScrollOffset = 0, 0
+	}
 	if c <= 0 || ch <= 0 {
 		return
 	}
