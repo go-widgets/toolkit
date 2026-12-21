@@ -267,10 +267,15 @@ type VirtualList[T any] struct {
 	unsub      func()
 	subscribed *mvvm.ObservableList[T]
 	closed     bool // set by Close: ensure never subscribes again
-	rowCache   map[string]cachedRow
-	cacheHit   map[string]bool
-	tileBG     toolkit.RGBA  // CacheBackground the cached tiles were filled with
-	seen       listFields[T] // public fields at the last CheckFields (fieldcheck.go)
+	// builtFor and builtRev name the model and its Revision the index was built
+	// from, read only once closed: a closed list hears no change, so it compares
+	// them on each read and rebuilds only when either moved.
+	builtFor *mvvm.ObservableList[T]
+	builtRev uint64
+	rowCache map[string]cachedRow
+	cacheHit map[string]bool
+	tileBG   toolkit.RGBA  // CacheBackground the cached tiles were filled with
+	seen     listFields[T] // public fields at the last CheckFields (fieldcheck.go)
 }
 
 var _ toolkit.Widget = (*VirtualList[int])(nil)
@@ -311,14 +316,16 @@ func (v *VirtualList[T]) rowHeightFn() func(i int) int {
 // no-op — and allocation-free — once the model is subscribed and the index is
 // current, which is the steady state a scroll tick runs in.
 //
-// After Close it never subscribes. A closed list hears no model change, so an
-// index kept from an earlier read may no longer match the model (a removal
-// would leave rows the model no longer has); it is rebuilt on every read
-// instead, which costs one RowHeight call per row and may allocate. The
-// allocation-free steady state above holds for an open list only.
+// After Close it never subscribes. A closed list hears no model change, so it
+// keeps the model and the model's Revision its index was built from, and
+// rebuilds only when Model was reassigned or the model emitted a change since:
+// an idle closed list is as cheap, and as allocation-free, as an open one.
 func (v *VirtualList[T]) ensure() {
 	if v.closed {
-		v.idx = buildIndex(v.modelLen(), v.rowHeightFn())
+		if v.idx == nil || v.Model != v.builtFor || v.modelRev() != v.builtRev {
+			v.idx = buildIndex(v.modelLen(), v.rowHeightFn())
+			v.builtFor, v.builtRev = v.Model, v.modelRev()
+		}
 		return
 	}
 	if v.Model != v.subscribed {
@@ -338,18 +345,32 @@ func (v *VirtualList[T]) ensure() {
 }
 
 // Close unsubscribes from the model for good: no later call (Draw, ScrollTo,
-// SetBounds, CheckFields, or any other after a reassigned Model) subscribes
-// again, so the model keeps no reference to the list. A closed list still
-// draws its current Model, rebuilding its height index on every read because
-// it no longer hears changes; build a new VirtualList to listen again. Safe to
-// call more than once.
+// SetBounds, or any other after a reassigned Model) subscribes again, so the
+// model keeps no reference to the list. A closed list still draws its current
+// Model: it rebuilds its height index when the model's Revision moved or Model
+// was reassigned, not on every read, and as on an open list InvalidateHeights
+// re-reads RowHeight after state other than the model changed. It no longer
+// keeps the scroll anchor across a mutation nor reports one as damage; build
+// a new VirtualList to listen again. Safe to call more than once.
 func (v *VirtualList[T]) Close() {
+	if v.subscribed != nil {
+		// The index tracked the subscribed model through onChange up to now.
+		v.builtFor, v.builtRev = v.subscribed, v.subscribed.Revision()
+	}
 	v.closed = true
 	if v.unsub != nil {
 		v.unsub()
 		v.unsub = nil
 	}
 	v.subscribed = nil
+}
+
+// modelRev is Model's Revision (0 for a nil model).
+func (v *VirtualList[T]) modelRev() uint64 {
+	if v.Model == nil {
+		return 0
+	}
+	return v.Model.Revision()
 }
 
 // clampOffset clamps off to [0, total-viewportHeight].
@@ -422,9 +443,10 @@ func (v *VirtualList[T]) ScrollByRows(delta int) {
 
 // VisibleRange returns the index of the first visible row and the number of
 // rows that intersect the viewport (including the partially-visible top and
-// bottom rows). On an open list it is O(1) for uniform heights and O(log n)
-// otherwise, and allocation-free, so it is safe to call every scroll tick. On a
-// closed list it first rebuilds the height index (see [VirtualList.Close]).
+// bottom rows). It is O(1) for uniform heights and O(log n) otherwise, and
+// allocation-free, so it is safe to call every scroll tick; on a closed list
+// whose model changed since the last read it first rebuilds the height index
+// (see [VirtualList.Close]).
 func (v *VirtualList[T]) VisibleRange() (first, count int) {
 	v.ensure()
 	if v.idx.n == 0 || v.idx.total <= 0 {
