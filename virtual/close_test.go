@@ -267,6 +267,91 @@ func TestVirtualListClosedInvalidateHeights(t *testing.T) {
 	}
 }
 
+// A list closed by another subscriber while the model is notifying a change,
+// before its own onChange ran, still rebuilds from the changed model on its next
+// read: Close stamps nothing, so the index it keeps is dated from before the
+// change. Subscribers are called in no fixed order, so the closer runs before
+// the list's onChange in some rounds and after it in others; both must hold.
+func TestVirtualListClosedDuringEmit(t *testing.T) {
+	for round := range 64 {
+		m := mvvm.NewObservableList(make([]int, 50)...)
+		var v *VirtualList[int]
+		unsub := m.Subscribe(func(ev mvvm.ListEvent[int]) {
+			if ev.Kind == mvvm.ListReset {
+				v.Close()
+			}
+		})
+		v = NewVirtualList(m, func(int) int { return 10 },
+			func(_ painter.Painter, _ *toolkit.Theme, _ toolkit.Rect, i int, _ int) {
+				if i >= m.Len() {
+					t.Fatalf("round %d: drew row %d of a %d-item model", round, i, m.Len())
+				}
+			})
+		v.SetBounds(toolkit.Rect{W: 40, H: 100})
+		v.Draw(&recPainter{}, theme())
+		m.Clear()
+		unsub()
+		func() {
+			defer func() {
+				if r := recover(); r != nil {
+					t.Fatalf("round %d: Draw after a Close during the change panicked: %v", round, r)
+				}
+			}()
+			v.Draw(&recPainter{}, theme())
+		}()
+		if v.idx.n != 0 {
+			t.Fatalf("round %d: the index has %d rows, the model 0", round, v.idx.n)
+		}
+	}
+}
+
+// The one-row shortcut of onChange keeps the index and dates it from the new
+// Revision, so a list closed after it does not rebuild on its next read.
+func TestVirtualListReplaceShortcutKeepsTheIndexAfterClose(t *testing.T) {
+	m := mvvm.NewObservableList(make([]int, 50)...)
+	calls := 0
+	v := NewVirtualList(m, func(int) int { calls++; return 10 },
+		func(painter.Painter, *toolkit.Theme, toolkit.Rect, int, int) {})
+	v.SetBounds(toolkit.Rect{W: 40, H: 100})
+	v.Draw(&recPainter{}, theme())
+	m.Set(3, 7)
+	v.Close()
+	calls = 0
+	v.Draw(&recPainter{}, theme())
+	if calls != 0 {
+		t.Fatalf("a closed list rebuilt after a same-height Set: RowHeight called %d times, want 0", calls)
+	}
+}
+
+// A change made by another subscriber inside an outer change reaches the list
+// before the outer one. If that subscriber then closes the list, the outer change
+// never reaches it, so the one-row shortcut must not date the index from the
+// Revision it sees: the next read has to rebuild and read row 9's new height.
+// Subscribers are called in no fixed order, so the rounds cover both orders.
+func TestVirtualListClosedAfterANestedReplace(t *testing.T) {
+	for round := range 64 {
+		m := mvvm.NewObservableList(make([]int, 10)...)
+		var v *VirtualList[int]
+		unsub := m.Subscribe(func(ev mvvm.ListEvent[int]) {
+			if ev.Kind == mvvm.ListReplace && ev.Index == 9 {
+				m.Set(0, 0) // row 0 keeps its height: the shortcut path
+				v.Close()
+			}
+		})
+		v = NewVirtualList(m, func(i int) int { return 10 + m.At(i) },
+			func(painter.Painter, *toolkit.Theme, toolkit.Rect, int, int) {})
+		v.SetBounds(toolkit.Rect{W: 40, H: 100})
+		v.Draw(&recPainter{}, theme())
+		m.Set(9, 100)
+		unsub()
+		v.ensure()
+		if v.idx.n != 10 || v.idx.total != 200 {
+			t.Fatalf("round %d: closed index n=%d total=%d, want n=10 total=200 (rev %d, builtRev %d)",
+				round, v.idx.n, v.idx.total, m.Revision(), v.builtRev)
+		}
+	}
+}
+
 // After Close, no call subscribes the grid again, not even after a Model is
 // assigned.
 func TestVirtualGridCloseIsFinal(t *testing.T) {
