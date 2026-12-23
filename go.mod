@@ -13,7 +13,7 @@ require (
 	github.com/go-opentype/shape v0.7.0
 	github.com/go-richdoc/richdoc v0.7.0
 	github.com/go-typeset/bidi v0.3.1
-	github.com/go-widgets/mvvm v0.15.0
+	github.com/go-widgets/mvvm v0.16.0
 	github.com/go-widgets/painter v0.19.0
 	github.com/go-widgets/textinput v0.1.0
 	github.com/go-widgets/vcs v0.1.0
