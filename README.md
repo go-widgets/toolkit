@@ -501,6 +501,10 @@ calling `Scene.Invalidate`:
   depends on state outside the item, call `InvalidateHeights()` after that
   state changes: it re-reads every row height, keeps the same top row (the
   offset inside it is clamped to its new height) and damages the whole list.
+  After `Close()` the list still draws its current `Model`. Since v0.441.0 it
+  rebuilds its height index only when the model's Revision moved or `Model` was
+  reassigned, not on every read. A `RowHeight` that depends on other state
+  therefore needs `InvalidateHeights()` on a closed list too.
 - **`virtual.VirtualGrid`** reports its own damage too: scrolling through
   `ScrollTo`/`ScrollBy`/`ScrollByRows` or the wheel, and every model change
   (replacing one item damages only its cell). Assigning `ScrollOffset`,
