@@ -320,6 +320,18 @@ func (t *TerminalView) SetCellSize(w, h int) {
 	}
 }
 
+// SetFont sets the view's font and, once bounds are established, re-tiles the
+// grid with its cell metrics. An axis pinned by CellW / CellH keeps its size.
+// Before the first SetBounds nothing is reported: that layout resolves the cell.
+func (t *TerminalView) SetFont(f Font) *Base {
+	t.Base.SetFont(f)
+	if t.bounded {
+		t.cellW, t.cellH = t.resolveCellW(), t.resolveCellH()
+		t.MarkDirty()
+	}
+	return &t.Base
+}
+
 // resolveCellW is the effective cell width: the CellW override when
 // positive, else the active font's widest advance (gridCellAdvance).
 func (t *TerminalView) resolveCellW() int {
