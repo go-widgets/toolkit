@@ -499,6 +499,15 @@ calling `Scene.Invalidate`:
   nothing, and rectangles are cut to the widget. A host that edits `Rows`,
   `Columns` or a node's `Cells`/`Label`/`Children` in place must call
   `MarkDirty()` (or `Scene.Invalidate`) itself.
+- **Row damage and tall glyphs** (`ListBox`, `TreeView`, `TreeTable`,
+  `LogView`): since v0.448.0 a damaged row is padded by the room the font's
+  glyphs may take outside their line box (one line height of a TrueType face,
+  none for the built-in bitmap) and by what a font taller than the row sticks
+  out, and costs the whole widget with a `Font` of your own, whose ink cannot
+  be bounded. To make that bound hold, the pixel
+  renderer cuts TrueType ink lying more than one line height (the em size, for a
+  face with no line metrics) above or below its line box (very long runs of
+  stacked marks).
 - **`TextView`** now reports its own damage: edits, selection, scroll, focus, IME
   preview, annotations, minimap marks and font. A caret move or blink damages
   only the two caret cells (the whole view when a `RowBackground` is set; the

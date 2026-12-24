@@ -185,7 +185,7 @@ func (t *TreeTable) markNodeRow(n *TreeTableNode) {
 	for i, row := range t.rows {
 		if row.node == n {
 			if r, ok := t.rowRect(i); ok {
-				t.MarkDirtyRect(r)
+				markRowInk(&t.Damager, t.EffectiveFont(), r, t.rowH(), t.Bounds().H)
 			}
 			return
 		}

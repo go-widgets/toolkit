@@ -213,7 +213,7 @@ func (t *TreeView) markNodeRow(n *TreeNode) {
 	}
 	t.flatten()
 	if r, ok := t.rowRect(t.rowOf(n)); ok {
-		t.MarkDirtyRect(r)
+		markRowInk(&t.Damager, t.EffectiveFont(), r, t.rowHeight(), t.Bounds().H)
 	}
 }
 

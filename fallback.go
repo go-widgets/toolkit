@@ -157,7 +157,10 @@ func (f *fallbackFont) Draw(p painter.Painter, x, y int, text string, ink RGBA) 
 	}
 	baseline := y + f.fonts[0].ascent
 	pen := x
+	// The window is the primary face's line box, padded like inkOverhang.
+	pad, _ := inkOverhang(f)
+	top, bottom := y-pad, y+f.fonts[0].height+pad
 	for _, run := range f.runs(text) {
-		pen = run.font.drawShaped(mp, pen, baseline, run.text, ink)
+		pen = run.font.drawShaped(mp, pen, baseline, top, bottom, run.text, ink)
 	}
 }

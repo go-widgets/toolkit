@@ -193,7 +193,7 @@ func (lv *LogView) markAppended(a logScrollState, added int) {
 		y1 = vp.H
 	}
 	if y1 > y0 {
-		lv.MarkDirtyRect(Rect{X: 0, Y: y0, W: vp.W, H: y1 - y0})
+		markRowInk(&lv.Damager, lv.EffectiveFont(), Rect{X: 0, Y: y0, W: vp.W, H: y1 - y0}, rowH, lv.Bounds().H)
 	}
 	track := scrollbarTrack()
 	if (a.vbar || b.vbar) && a.contentH != b.contentH {
