@@ -58,7 +58,8 @@ type Thumbnail struct {
 	// worth describing. Empty falls back to Label.
 	Alt string
 	// Area selects the box-averaging downscale (cached, from go-images) over the
-	// default of one source sample per destination pixel.
+	// default of one source sample per destination pixel. A reduced cell too
+	// large to buffer (above 1<<24 pixels) is area-averaged in either mode.
 	Area bool
 	// OnClick fires on EventClick (nil-safe) so a container can select the tile.
 	OnClick func()
