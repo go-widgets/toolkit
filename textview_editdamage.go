@@ -62,6 +62,11 @@ func (t *TextView) editDamage() {
 		// The search-match bands reach a little below their row band.
 		last = t.rowBandRect(len(now)-suf).Y + max(0, lineGap()/2-2)
 	}
+	// A TrueType mask is not clipped to the line box (stacked accents rise above
+	// it); only the built-in bitmap is known to stay inside its row.
+	if _, ok := t.EffectiveFont().(*bitmapFont); !ok {
+		first, last = first-t.glyphHeight(), last+t.glyphHeight()
+	}
 	first, last = max(first, 0), min(last, b.H)
 	if last > first {
 		// The full width: without scrollbars a long line paints over the border.

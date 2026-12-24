@@ -5,6 +5,7 @@
 package scenetest_test
 
 import (
+	"os"
 	"strings"
 	"testing"
 
@@ -111,4 +112,33 @@ func TestCodeEditorEditsReportTheirOwnDamage(t *testing.T) {
 			scenetest.SelfReportOracle(t, root, 410, 110, nil, editScript(c.TextView))
 		})
 	}
+}
+
+// A TrueType mask is not clipped to the line box: stacked accents rise above
+// the row band of their line, so the damage has to reach them.
+func TestTextViewEditsReportGlyphsTallerThanTheirRow(t *testing.T) {
+	data, err := os.ReadFile("../../testdata/goregular.ttf")
+	if err != nil {
+		t.Fatal(err)
+	}
+	f, err := toolkit.NewTrueTypeFont(data, 40)
+	if err != nil {
+		t.Fatal(err)
+	}
+	v := toolkit.NewTextView("abc\nabc\nabc\nabc")
+	v.Font = f
+	v.SetBounds(Rect{X: 5, Y: 5, W: 400, H: 300})
+	root := newBox(Rect{X: 0, Y: 0, W: 410, H: 310}, grey, v)
+	key := func(code string) func() {
+		return func() { v.OnEvent(toolkit.Event{Kind: toolkit.EventKeyDown, Code: code}) }
+	}
+	scenetest.SelfReportOracle(t, root, 410, 310, nil, []func(){
+		func() { v.CursorLine().Set(2); v.CursorCol().Set(1) },
+		func() { v.OnEvent(toolkit.Event{Kind: toolkit.EventChar, Code: "Ǻ"}) },
+		key("Backspace"),
+		func() { v.OnEvent(toolkit.Event{Kind: toolkit.EventChar, Code: "Ǻ"}) },
+		key("Enter"),
+		key("Ctrl+Z"),
+		key("Ctrl+Z"),
+	})
 }

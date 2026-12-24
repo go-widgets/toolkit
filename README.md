@@ -494,7 +494,9 @@ calling `Scene.Invalidate`:
   line count damages the rows from the first changed line to the last; one that
   adds or removes lines (Enter, a joining Backspace, a multi-line paste, undo)
   damages from the first changed line to the bottom. The minimap and the
-  scrollbar thumbs are added when they move. The whole view is still repainted
+  scrollbar thumbs are added when they move. With a font other than the
+  built-in bitmap, whose glyphs can leave their row, the damage takes in a
+  glyph height above and below. The whole view is still repainted
   when an edit can reach further: an IME preview, a `RowBackground` or a
   `Highlighter` of your own, `CodeEditor` with `Syntax` (a line can re-colour
   later ones), the completion popup or the annotation panel open, a change of

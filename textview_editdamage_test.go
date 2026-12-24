@@ -5,6 +5,7 @@
 package toolkit
 
 import (
+	"os"
 	"strings"
 	"testing"
 
@@ -357,4 +358,27 @@ type markerHL struct{}
 
 func (markerHL) Highlight(_ string, lines []string, _ *Theme) [][]TextSpan {
 	return make([][]TextSpan, len(lines))
+}
+
+// Only the built-in bitmap font is known to stay inside its row band: with any
+// other the damage takes in a glyph height above and below the rows.
+func TestTextViewEditDamageCoversTallGlyphs(t *testing.T) {
+	data, err := os.ReadFile("testdata/goregular.ttf")
+	if err != nil {
+		t.Fatal(err)
+	}
+	f, err := NewTrueTypeFont(data, 14)
+	if err != nil {
+		t.Fatal(err)
+	}
+	v := NewTextView(edLines(8))
+	v.Font = f
+	v.SetBounds(Rect{W: edW, H: 8 * (f.Height() + lineGap())})
+	s := editFixture(v, nil, func() { v.CursorLine().Set(3) })
+	edType(v, "x")
+	band := v.rowBandRect(3)
+	over := max(0, lineGap()/2-2)
+	if top, bottom := edSpan(s); top != band.Y-f.Height() || bottom != band.Y+band.H+over+f.Height() {
+		t.Errorf("damage spans %d..%d around band %v, glyph height %d", top, bottom, band, f.Height())
+	}
 }
