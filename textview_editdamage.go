@@ -67,7 +67,8 @@ func (t *TextView) editDamage() {
 	// A TrueType mask is not clipped to the line box (stacked accents rise above
 	// it); only the built-in bitmap is known to stay inside its row.
 	if _, ok := t.EffectiveFont().(*bitmapFont); !ok {
-		first, last = first-t.glyphHeight(), last+t.glyphHeight()
+		h, _ := inkOverhang(t.EffectiveFont())
+		first, last = first-h, last+h
 	}
 	first, last = max(first, 0), min(last, b.H)
 	if last > first {
