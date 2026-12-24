@@ -31,9 +31,11 @@ type TermCell struct {
 // can drive a shell.
 //
 // A grid wants a monospace font. The cell width is the widest advance among
-// the font's Advance and the printable ASCII glyphs, so a proportional face
-// never has an ASCII glyph cut at the cell edge, but its narrow glyphs leave
-// gaps; pin a width with SetCellSize to override. A font that reports no
+// the font's Advance and the printable ASCII glyphs, so the cell of a
+// proportional face holds every ASCII advance, and its narrow glyphs leave
+// gaps; pin a width with SetCellSize to override. Draw clips each glyph to its
+// cell, so ink reaching past the advance (a descender's tail, an italic lean)
+// is still cut. A font that reports no
 // width or height falls back to the default bitmap font's metrics. Full-width
 // (East Asian Wide) characters are not handled: each rune takes one cell.
 type TerminalView struct {
@@ -290,7 +292,7 @@ func (t *TerminalView) ScrollUp(n int) {
 
 // SetBounds records the placement and recomputes the per-cell pixel
 // size: the CellW / CellH override on each axis where it is positive,
-// otherwise the active font's metrics (advance × height), so the grid
+// otherwise the active font's metrics (gridCellAdvance × height), so the grid
 // tracks a font change while honouring any pinned geometry.
 func (t *TerminalView) SetBounds(r Rect) {
 	t.Base.SetBounds(r)
@@ -319,7 +321,7 @@ func (t *TerminalView) SetCellSize(w, h int) {
 }
 
 // resolveCellW is the effective cell width: the CellW override when
-// positive, else the active font's advance.
+// positive, else the active font's widest advance (gridCellAdvance).
 func (t *TerminalView) resolveCellW() int {
 	if t.CellW > 0 {
 		return t.CellW
@@ -333,12 +335,23 @@ const printableASCII = "!\"#$%&'()*+,-./0123456789:;<=>?@ABCDEFGHIJKLMNOPQRSTUVW
 // gridCellAdvance is the cell width a character grid needs from f: the widest
 // advance among the font's Advance (the monospace contract, a space for a
 // TrueType face) and the printable ASCII glyphs '!'..'~'. For a monospace font
-// every glyph measures the same, so this is exactly Advance; for a proportional
-// face it is the width of its widest glyph, so no ASCII glyph is cut at the cell
-// edge (Draw clips each glyph to its cell). A font reporting no width at all
-// (Advance and every glyph 0) falls back to the default bitmap font's advance,
-// so the view still draws and reports a non-empty damage rectangle.
+// every glyph measures the same, so this is exactly Advance (one column more
+// under synthetic bold, which paints that column); for a proportional face it is
+// its widest ASCII advance. Advances only: ink past them is clipped by Draw. A
+// font reporting no width at all (Advance and every glyph 0) falls back to the
+// default bitmap font's advance, so the view still draws and reports a non-empty
+// damage rectangle.
 func gridCellAdvance(f Font) int {
+	// The synthetic wrappers are looked through, so that a face without metrics
+	// is still recognised under them: bold adds its over-strike column to the
+	// cell of its base (unless that would wrap), italic changes no width.
+	switch s := f.(type) {
+	case *syntheticBoldFont:
+		w := gridCellAdvance(s.base)
+		return max(w, w+syntheticBoldOffset)
+	case *syntheticItalicFont:
+		return gridCellAdvance(s.base)
+	}
 	w := f.Advance()
 	// Slices of a constant do not allocate, and SetBounds runs at every layout.
 	for i := range len(printableASCII) {
