@@ -132,6 +132,9 @@ type TextView struct {
 	// dmgLine/dmgCol are the caret cell the last caret report left painted: the
 	// next caret move damages it (to erase the old caret) along with the new one.
 	dmgLine, dmgCol int
+	// dmgSel says the selection last reported was not empty, so its bands are
+	// still to erase.
+	dmgSel bool
 
 	// caretBand, when non-nil, paints a band only behind the caret's line, under
 	// RowBackground. bandOnCaret says whether it is on: a caret move then damages
@@ -145,6 +148,19 @@ type TextView struct {
 	// caret (the CodeEditor's completion popup) is showing: a caret move then
 	// repaints the whole view, so the overlay's old place is not left stale.
 	overlayOnCaret func() bool
+
+	// lineLocal, when non-nil and true, says Highlighter colours each line from
+	// that line alone and from nothing an edit changes, so an edit damages only
+	// the rows it touched. A Highlighter without it is the host's own, opaque
+	// hook: an edit repaints the whole view.
+	lineLocal func() bool
+
+	// shown is the last frame painted, for editDamage.
+	shown shownFrame
+
+	// numStr is the line count numFor as the gutter measures it.
+	numFor int
+	numStr string
 
 	// undo/redo hold point-in-time snapshots taken before each
 	// mutating edit (see pushUndo). Ports the go-widgets/tui
@@ -240,9 +256,10 @@ func (t *TextView) Text() *mvvm.Observable[string] {
 			// echo (join(lines) == s) is skipped so there is no loop.
 			if strings.Join(t.lines, "\n") != s {
 				t.adopt(s)
+				t.shown.ok = false
+				t.MarkDirty() // any line may have changed
 			}
 		})
-		t.text.Subscribe(func(string) { t.MarkDirty() }) // any line may have changed
 	}
 	return t.text
 }
@@ -285,7 +302,14 @@ func (t *TextView) ScrollLine() *mvvm.Observable[int] {
 func (t *TextView) Selection() *mvvm.Observable[Selection] {
 	if t.sel == nil {
 		t.sel = mvvm.NewObservable(Selection{})
-		t.sel.Subscribe(func(Selection) { t.MarkDirty() }) // bands span rows
+		t.sel.Subscribe(func(s Selection) {
+			// Bands span rows. A caret moving its empty selection along paints
+			// none, before or after.
+			if !s.IsEmpty() || t.dmgSel {
+				t.MarkDirty()
+			}
+			t.dmgSel = !s.IsEmpty()
+		})
 	}
 	return t.sel
 }
@@ -336,10 +360,9 @@ func (t *TextView) sync() {
 	t.reanchorAnnotations()
 	t.clampSelectionToBuffer()
 	t.refreshPreferredHeight()
+	// Before the Set, whose subscribers may Set the text again.
+	t.editDamage()
 	t.Text().Set(strings.Join(t.lines, "\n"))
-	// A Text() created by the line above holds the new value already, so its
-	// subscribers never see a change: report the edit here, not only there.
-	t.MarkDirty()
 }
 
 // adopt reloads the line buffer from a host-set Text() value and clamps the
@@ -588,6 +611,7 @@ func (t *TextView) Draw(p painter.Painter, theme *Theme) {
 	// text (not the gutter) to the text area, scrolled left by ScrollX. Without
 	// them clipR is r, txtR is unused and textX is the historical origin.
 	vb, hb := t.bars()
+	t.noteFrame(vb, hb)
 	clipR := r
 	txtR := Rect{X: r.X + t.textLeftInset(), Y: r.Y, W: r.W - t.textLeftInset(), H: r.H}
 	if vb {
@@ -1114,7 +1138,13 @@ func (t *TextView) gutterPadR() int { return scaled(12) }
 
 // numbersWidth is the width of the widest line number (the last line's), which
 // every line number is right-justified within.
-func (t *TextView) numbersWidth() int { return t.textWidth(strconv.Itoa(len(t.lines))) }
+func (t *TextView) numbersWidth() int {
+	// The geometry is asked for many times a keystroke: keep the string.
+	if n := len(t.lines); n != t.numFor || t.numStr == "" {
+		t.numFor, t.numStr = n, strconv.Itoa(n)
+	}
+	return t.textWidth(t.numStr)
+}
 
 // gutterWidth is the pixel width reserved for the line-number gutter, or 0 when
 // ShowLineNumbers is false. It sizes to the widest number (the last line's) plus
