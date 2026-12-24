@@ -412,7 +412,7 @@ model, not the widget catalogue:
   longer compile). Compare node lists with `reflect.DeepEqual` or an explicit
   equal function, or compare the ids.
 
-## Self-reported damage (unreleased)
+## Self-reported damage (since v0.424.0)
 
 A widget can now tell the scene what it changed, instead of the application
 calling `Scene.Invalidate`:
@@ -490,8 +490,8 @@ calling `Scene.Invalidate`:
 - **`TextView`** now reports its own damage: edits, selection, scroll, focus, IME
   preview, annotations, minimap marks and font. A caret move or blink damages
   only the two caret cells (the whole view when a `RowBackground` is set; the
-  `CodeEditor` below adds its two current-line bands). An edit that keeps the
-  line count damages the rows from the first changed line to the last; one that
+  `CodeEditor` below adds its two current-line bands). Since v0.442.0 an edit
+  that keeps the line count damages the rows from the first changed line to the last; one that
   adds or removes lines (Enter, a joining Backspace, a multi-line paste, undo)
   damages from the first changed line to the bottom. The minimap and the
   scrollbar thumbs are added when they move. With a font other than the
@@ -501,8 +501,11 @@ calling `Scene.Invalidate`:
   `Highlighter` of your own, `CodeEditor` with `Syntax` (a line can re-colour
   later ones), the completion popup or the annotation panel open, a change of
   scroll offset, scrollbars or gutter width, a line-count change with
-  `Decorations`, a selection, or a text set from outside. Rows outside the
-  damage are still walked by `Draw`.
+  `Decorations`, a selection, or a text set from outside. Since v0.443.0, with
+  a painter that implements `painter.ClipBounder` (the pixel and cell painters
+  do), `Draw` walks only the rows, and the minimap rows, that can show in the
+  clip, so `Highlighter` and `RowBackground` are no longer called for the
+  others.
 - **`virtual.VirtualList`** now reports its own damage: wheel and programmatic
   scrolling, and every change to its model. Replacing one item (`Set`) whose
   row height is unchanged damages only that row; a changed height rebuilds the
