@@ -136,19 +136,67 @@ func TestTileWalksOnlyWhatShows(t *testing.T) {
 	w := NewWallpaper(gradient(1, 1), 1, 1, WallpaperTile)
 	p := countingSurface(64, 64)
 	drawWallpaper(p, w, Rect{X: -1000, Y: -1000, W: 4096, H: 4096})
-	if p.blits > 4 {
-		t.Fatalf("%d blits for a 64x64 surface, want at most 4", p.blits)
+	if p.blits != 4 {
+		t.Fatalf("%d blits for a 64x64 surface, want 4", p.blits)
 	}
 }
 
-// On a back-end that translates, the walk bound is what limits a one-pixel
-// tile, and it is spent in blocks, not in pixels.
+// On a back-end that translates, the clip is what bounds a tiled wallpaper,
+// however large its rectangle.
 func TestTileOnATranslatingPainter(t *testing.T) {
-	lowerWalk(t, 128*128)
 	p := &translatingBlits{PixelPainter: surface(64, 64)}
-	drawWallpaper(p, NewWallpaper(gradient(1, 1), 1, 1, WallpaperTile), Rect{W: 128, H: 4096})
-	if p.blits > 1 {
-		t.Fatalf("%d blits for a walk of 128x128 pixels, want 1", p.blits)
+	p.PushClip(Rect{W: 64, H: 64})
+	drawWallpaper(p, NewWallpaper(gradient(1, 1), 1, 1, WallpaperTile), Rect{W: 1 << 30, H: 1 << 30})
+	if p.blits != 1 {
+		t.Fatalf("%d blits for a 64x64 clip, want 1", p.blits)
+	}
+}
+
+// With no clip to go by, the calls are still bounded.
+func TestWallpaperRunsAreBounded(t *testing.T) {
+	old := maxRuns
+	maxRuns = 6
+	defer func() { maxRuns = old }()
+	for _, r := range []Rect{{W: 1 << 30, H: 1 << 30}, {W: 1, H: 1 << 30}, {W: 1 << 30, H: 1}} {
+		p := &translatingBlits{PixelPainter: surface(8, 8)}
+		drawWallpaper(p, NewWallpaper(gradient(1, 1), 1, 1, WallpaperTile), r)
+		if p.blits == 0 || p.blits > 6 {
+			t.Fatalf("%v: %d blits, want 1 to 6", r, p.blits)
+		}
+	}
+	q := countingSurface(8, 64)
+	drawWallpaper(q, NewWallpaperGradient(RGBA{A: 255}, RGBA{R: 255, A: 255}), Rect{W: 8, H: 64})
+	if q.fills != 6 {
+		t.Fatalf("%d gradient bands, want 6", q.fills)
+	}
+}
+
+// The walk bound of the pixel-by-pixel paths does not cut a wallpaper: its far
+// rows are still painted on a back-end that translates.
+func TestWallpaperKeepsItsFarRows(t *testing.T) {
+	for _, w := range []*Wallpaper{
+		NewWallpaper(gradient(1, 1), 1, 1, WallpaperTile),
+		NewWallpaperGradient(RGBA{A: 255}, RGBA{R: 255, A: 255}),
+	} {
+		r := Rect{W: 8, H: 64}
+		want := surface(8, 64)
+		drawWallpaper(want, w, r)
+		old := maxWalk
+		maxWalk = 16
+		got := surface(8, 64)
+		drawWallpaper(&translatingBlits{PixelPainter: got}, w, r)
+		maxWalk = old
+		sameBytes(t, "far rows", got, want)
+	}
+}
+
+// A block holds no more than tileBlockPixels, or the picture itself.
+func TestTileBlockIsBounded(t *testing.T) {
+	for _, s := range [][2]int{{1, 1}, {1, 200}, {200, 1}, {1, 40000}, {1, 65536}, {65536, 1}, {100, 100}, {181, 181}} {
+		out, w, h := tileBlock(gradient(s[0], s[1]), s[0], s[1])
+		if w%s[0] != 0 || h%s[1] != 0 || len(out) != w*h*4 || w*h > max(s[0]*s[1], tileBlockPixels) {
+			t.Fatalf("%v: a %dx%d block of %d bytes", s, w, h, len(out))
+		}
 	}
 }
 
@@ -199,7 +247,7 @@ func TestTileOffTheSurface(t *testing.T) {
 func TestGradientWalksOnlyWhatShows(t *testing.T) {
 	p := countingSurface(8, 8)
 	drawWallpaper(p, NewWallpaperGradient(RGBA{A: 255}, RGBA{R: 255, A: 255}), Rect{Y: -100, W: 8, H: 1 << 16})
-	if p.fills > 8 {
+	if p.fills != 8 {
 		t.Fatalf("%d bands for 8 rows", p.fills)
 	}
 }

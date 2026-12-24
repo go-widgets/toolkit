@@ -251,13 +251,11 @@ func blitImage(p painter.Painter, dst, clip Rect, src []byte, srcW, srcH int) {
 // purpose: a back-end that translates is bounded by nothing else, and a long
 // picture on one (2000 x 40000) must keep its bottom rows.
 //
-// The work of one blitReduced is bounded whatever the caller passes. It renders
-// at most maxWalk destination pixels, through one scratch of at most
-// reducedTilePixels, so memory does not follow maxWalk. Tiles hold at most
-// reducedTilePixels and are whole rows where they can, so there are at most
-// about 2*maxWalk/reducedTilePixels (2048) rows of them; each reads the source
-// columns it shows once and the source rows it covers, plus one shared with the
-// row before, so the source pixels read stay below srcW*(srcH+4096).
+// The work of one blitReduced is bounded whatever the caller passes. For a
+// visible part of w x h pixels, w*h <= maxWalk, it renders those pixels through
+// one scratch of at most reducedTilePixels, so memory does not follow maxWalk,
+// and it reads at most (srcW+w)*(srcH+h) source pixels: each destination pixel
+// covers its share of the source plus one partly covered pixel on each axis.
 const maxSpan = 1 << 24
 
 // maxWalk is a variable only so that a test can lower it.
@@ -348,6 +346,22 @@ func subSat(a, b int64) int64 {
 // the walk, exactly. One that can translate has its pixels clipped by its own
 // PutPixel, and only clip and the work bound apply.
 func visibleSpans(p painter.Painter, dst, clip Rect) (xlo, xhi, ylo, yhi int) {
+	xlo, xhi, ylo, yhi = shownSpans(p, dst, clip)
+	if xhi <= xlo {
+		return 0, 0, 0, 0
+	}
+	// The length is bounded, then added: xlo may be next to the largest int,
+	// where adding the bound first would wrap on a 32-bit int.
+	xhi = xlo + min(xhi-xlo, maxSpan, maxWalk)
+	if rows := maxWalk / (xhi - xlo); yhi-ylo > rows {
+		yhi = ylo + max(rows, 1)
+	}
+	return xlo, xhi, ylo, yhi
+}
+
+// shownSpans is visibleSpans before the walk bound: for a caller that does not
+// work pixel by pixel. All four are 0 when nothing shows.
+func shownSpans(p painter.Painter, dst, clip Rect) (xlo, xhi, ylo, yhi int) {
 	xlo, xhi = visibleAxis(dst.X, dst.W, clip.X, clip.W)
 	ylo, yhi = visibleAxis(dst.Y, dst.H, clip.Y, clip.H)
 	if _, moves := p.(painter.Translator); !moves {
@@ -359,12 +373,6 @@ func visibleSpans(p painter.Painter, dst, clip Rect) (xlo, xhi, ylo, yhi int) {
 	}
 	if xhi <= xlo || yhi <= ylo {
 		return 0, 0, 0, 0
-	}
-	// The length is bounded, then added: xlo may be next to the largest int,
-	// where adding the bound first would wrap on a 32-bit int.
-	xhi = xlo + min(xhi-xlo, maxSpan, maxWalk)
-	if rows := maxWalk / (xhi - xlo); yhi-ylo > rows {
-		yhi = ylo + max(rows, 1)
 	}
 	return xlo, xhi, ylo, yhi
 }

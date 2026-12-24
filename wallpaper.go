@@ -124,8 +124,8 @@ func (w *Wallpaper) paintFallback(p painter.Painter, r Rect, theme *Theme) {
 		return
 	}
 	// Only the rows that show, each coloured by its place in the whole of r.
-	_, _, ylo, yhi := visibleSpans(p, r, r)
-	for row := ylo; row < yhi; row++ {
+	_, _, ylo, yhi := wallpaperSpans(p, r)
+	for row := ylo; row < ylo+min(yhi-ylo, maxRuns); row++ {
 		fillRect(p, r.X, r.Y+row, r.W, 1, lerpRGBA(top, w.Bottom, row, r.H))
 	}
 }
@@ -155,9 +155,9 @@ func (w *Wallpaper) paintCenter(p painter.Painter, r Rect) {
 
 // paintTile repeats the image 1:1 from the top-left to cover r.
 func (w *Wallpaper) paintTile(p painter.Painter, r Rect) {
-	// Only the tiles that show (see visibleSpans), so the work follows what is
+	// Only the tiles that show (see wallpaperSpans), so the work follows what is
 	// visible and not the size of r.
-	xlo, xhi, ylo, yhi := visibleSpans(p, r, r)
+	xlo, xhi, ylo, yhi := wallpaperSpans(p, r)
 	if xhi <= xlo {
 		return
 	}
@@ -166,15 +166,37 @@ func (w *Wallpaper) paintTile(p painter.Painter, r Rect) {
 	// corner of r, and the clip trims the blocks that run off its edges. Blocks
 	// are counted rather than compared with an end, which could wrap.
 	x0, y0 := xlo-xlo%tw, ylo-ylo%th
-	for j := 0; j <= (yhi-1-y0)/th; j++ {
-		for i := 0; i <= (xhi-1-x0)/tw; i++ {
+	nx := min((xhi-1-x0)/tw+1, maxRuns)
+	ny := min((yhi-1-y0)/th+1, max(1, maxRuns/nx))
+	for j := 0; j < ny; j++ {
+		for i := 0; i < nx; i++ {
 			blitImage(p, Rect{X: r.X + (x0 + i*tw), Y: r.Y + (y0 + j*th), W: tw, H: th}, r, src, tw, th)
 		}
 	}
 }
 
+// maxRuns is the most gradient rows, or tile blits, one Draw asks for. It only
+// matters on a back-end that translates and reports no clip, which nothing else
+// bounds, and is far past a real surface. It counts calls, from the first row or
+// tile of the part wallpaperSpans returns, and not the pixels a back-end then
+// works on for each. A variable so that a test can reach the bound.
+var maxRuns = 1 << 24
+
+// wallpaperSpans is the part of r that can show: inside the clip in force when
+// p reports one, and inside the surface when p does not translate. It does not
+// cut at maxWalk, which would leave the far rows of a large wallpaper blank.
+func wallpaperSpans(p painter.Painter, r Rect) (xlo, xhi, ylo, yhi int) {
+	clip := r
+	if cb, ok := p.(painter.ClipBounder); ok {
+		if c, ok := cb.ClipBounds(); ok {
+			clip = c
+		}
+	}
+	return shownSpans(p, r, clip)
+}
+
 // A tile smaller than tileBlockSide on a side is repeated up to it, so that a
-// one-pixel pattern is not one blit per pixel; the block built for that holds at
+// one-pixel pattern is not one blit per pixel; a block built for that holds at
 // most tileBlockPixels.
 const (
 	tileBlockSide   = 128
@@ -186,8 +208,11 @@ const (
 // buffer each time, since a back-end may keep the slice it is handed. src must
 // hold iw x ih pixels.
 func tileBlock(src []byte, iw, ih int) ([]byte, int, int) {
-	kx := max(1, tileBlockSide/iw)
-	ky := max(1, min(tileBlockSide/ih, tileBlockPixels/(iw*kx*ih)))
+	// How many copies the block may hold: none to spare for a large picture.
+	// iw*ih fits an int since src holds that many pixels.
+	room := tileBlockPixels / (iw * ih)
+	kx := max(1, min(tileBlockSide/iw, room))
+	ky := max(1, min(tileBlockSide/ih, room/kx))
 	if kx == 1 && ky == 1 {
 		return src, iw, ih
 	}
@@ -212,7 +237,7 @@ func lerpRGBA(a, b RGBA, num, den int) RGBA {
 		return a
 	}
 	d := int64(den - 1)
-	// In 64 bits: 255*num passes 32 bits from a gradient 2^23 rows tall.
+	// In 64 bits: 255*num passes 32 bits from a gradient a little over 2^23 rows tall.
 	at := func(a, b uint8) uint8 { return uint8(int64(a) + (int64(b)-int64(a))*int64(num)/d) }
 	return RGBA{R: at(a.R, b.R), G: at(a.G, b.G), B: at(a.B, b.B), A: 255}
 }
