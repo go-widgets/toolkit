@@ -5,6 +5,7 @@ package toolkit
 import (
 	"math"
 	"math/rand"
+	"sync"
 	"testing"
 )
 
@@ -57,6 +58,41 @@ func TestVisibleSpansNextToTheLargestInt(t *testing.T) {
 	if xlo != start || xhi != start+1000 {
 		t.Fatalf("visible [%d, %d), want [%d, %d)", xlo, xhi, start, start+1000)
 	}
+}
+
+// The work bound keeps the top rows of a rectangle and leaves out the rest.
+func TestVisibleSpansBoundsTheRows(t *testing.T) {
+	lowerWalk(t, 100)
+	tr := &translating{noImage{basePainter{p: surface(1, 1)}}}
+	dst := Rect{W: 10, H: 1000}
+	if _, xhi, _, yhi := visibleSpans(tr, dst, dst); xhi != 10 || yhi != 10 {
+		t.Fatalf("visible %d x %d, want 10 x 10", xhi, yhi)
+	}
+}
+
+// An enlarged picture whose buffer is short is refused, not indexed.
+func TestBlitImageRefusesAShortEnlargedPicture(t *testing.T) {
+	s := surface(8, 8)
+	dst := Rect{W: 8, H: 8}
+	refuses(t, "blitImage", func() { blitImage(&noImage{basePainter{p: s}}, dst, dst, make([]byte, 15), 2, 2) })
+	for i, b := range s.Buf {
+		if b != 0 {
+			t.Fatalf("byte %d painted from a short buffer", i)
+		}
+	}
+}
+
+// A pooled scratch smaller than a tile is replaced, not sliced past its end.
+func TestBlitReducedGrowsASmallScratch(t *testing.T) {
+	small := func() any { b := []byte{}; return &b }
+	full := func() any { b := make([]byte, 0, 4*reducedTilePixels); return &b }
+	reducedScratch = sync.Pool{New: small}
+	t.Cleanup(func() { reducedScratch = sync.Pool{New: full} })
+	src := gradient(8, 8)
+	dst := Rect{W: 4, H: 4}
+	s := surface(4, 4)
+	refuses(t, "blitImage", func() { blitImage(&noImage{basePainter{p: s}}, dst, dst, src, 8, 8) })
+	compareToAreaOracle(t, s, dst, dst, src, 8, 8)
 }
 
 // inkRecorder keeps the ink handed to PutPixel, before any blending.
