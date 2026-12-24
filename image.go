@@ -76,10 +76,10 @@ func FitBounds(srcW, srcH int, bounds Rect) Rect {
 		return bounds
 	}
 	w := bounds.W
-	h := srcH * w / srcW
+	h := mulDiv(srcH, max(bounds.W, 0), srcW)
 	if h > bounds.H {
 		h = bounds.H
-		w = srcW * h / srcH
+		w = mulDiv(srcW, max(h, 0), srcH)
 	}
 	if w < 1 {
 		w = 1

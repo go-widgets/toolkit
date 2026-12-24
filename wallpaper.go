@@ -123,7 +123,9 @@ func (w *Wallpaper) paintFallback(p painter.Painter, r Rect, theme *Theme) {
 		fillRect(p, r.X, r.Y, r.W, r.H, top)
 		return
 	}
-	for row := 0; row < r.H; row++ {
+	// Only the rows that show, each coloured by its place in the whole of r.
+	_, _, ylo, yhi := visibleSpans(p, r, r)
+	for row := ylo; row < yhi; row++ {
 		fillRect(p, r.X, r.Y+row, r.W, 1, lerpRGBA(top, w.Bottom, row, r.H))
 	}
 }
@@ -132,9 +134,9 @@ func (w *Wallpaper) paintFallback(p painter.Painter, r Rect, theme *Theme) {
 // centred, cropping the overflow. A reduced axis is averaged, an enlarged or 1:1
 // axis takes the nearest source pixel (see [blitImage]).
 func (w *Wallpaper) paintCover(p painter.Painter, r Rect) {
-	scaledW, scaledH := r.W, w.IH*r.W/w.IW
+	scaledW, scaledH := r.W, mulDiv(w.IH, r.W, w.IW)
 	if scaledH < r.H {
-		scaledH, scaledW = r.H, w.IW*r.H/w.IH
+		scaledH, scaledW = r.H, mulDiv(w.IW, r.H, w.IH)
 	}
 	ox := r.X + (r.W-scaledW)/2
 	oy := r.Y + (r.H-scaledH)/2
@@ -153,13 +155,54 @@ func (w *Wallpaper) paintCenter(p painter.Painter, r Rect) {
 
 // paintTile repeats the image 1:1 from the top-left to cover r.
 func (w *Wallpaper) paintTile(p painter.Painter, r Rect) {
-	// One 1:1 blit per tile: each is a whole image at its own origin, and the
-	// clip trims the tiles that run off the right and bottom edges.
-	for ty := r.Y; ty < r.Y+r.H; ty += w.IH {
-		for tx := r.X; tx < r.X+r.W; tx += w.IW {
-			blitImage(p, Rect{X: tx, Y: ty, W: w.IW, H: w.IH}, r, w.Pixels, w.IW, w.IH)
+	// Only the tiles that show (see visibleSpans), so the work follows what is
+	// visible and not the size of r.
+	xlo, xhi, ylo, yhi := visibleSpans(p, r, r)
+	if xhi <= xlo {
+		return
+	}
+	src, tw, th := tileBlock(w.Pixels, w.IW, w.IH)
+	// One 1:1 blit per block: each starts a whole number of images from the
+	// corner of r, and the clip trims the blocks that run off its edges. Blocks
+	// are counted rather than compared with an end, which could wrap.
+	x0, y0 := xlo-xlo%tw, ylo-ylo%th
+	for j := 0; j <= (yhi-1-y0)/th; j++ {
+		for i := 0; i <= (xhi-1-x0)/tw; i++ {
+			blitImage(p, Rect{X: r.X + (x0 + i*tw), Y: r.Y + (y0 + j*th), W: tw, H: th}, r, src, tw, th)
 		}
 	}
+}
+
+// A tile smaller than tileBlockSide on a side is repeated up to it, so that a
+// one-pixel pattern is not one blit per pixel; the block built for that holds at
+// most tileBlockPixels.
+const (
+	tileBlockSide   = 128
+	tileBlockPixels = 1 << 15
+)
+
+// tileBlock returns the picture one blit of a tiled wallpaper draws, and its
+// size: src itself, or src repeated a whole number of times each way. A new
+// buffer each time, since a back-end may keep the slice it is handed. src must
+// hold iw x ih pixels.
+func tileBlock(src []byte, iw, ih int) ([]byte, int, int) {
+	kx := max(1, tileBlockSide/iw)
+	ky := max(1, min(tileBlockSide/ih, tileBlockPixels/(iw*kx*ih)))
+	if kx == 1 && ky == 1 {
+		return src, iw, ih
+	}
+	tw, th := iw*kx, ih*ky
+	out := make([]byte, tw*th*4)
+	for y := 0; y < ih; y++ {
+		row := out[y*tw*4 : (y+1)*tw*4]
+		for n := copy(row, src[y*iw*4:(y+1)*iw*4]); n < len(row); n *= 2 {
+			copy(row[n:], row[:n])
+		}
+	}
+	for n := ih * tw * 4; n < len(out); n *= 2 {
+		copy(out[n:], out[:n])
+	}
+	return out, tw, th
 }
 
 // lerpRGBA interpolates from a (num==0) to b (num==den-1) linearly. den<=1
@@ -168,11 +211,8 @@ func lerpRGBA(a, b RGBA, num, den int) RGBA {
 	if den <= 1 {
 		return a
 	}
-	d := den - 1
-	return RGBA{
-		R: uint8(int(a.R) + (int(b.R)-int(a.R))*num/d),
-		G: uint8(int(a.G) + (int(b.G)-int(a.G))*num/d),
-		B: uint8(int(a.B) + (int(b.B)-int(a.B))*num/d),
-		A: 255,
-	}
+	d := int64(den - 1)
+	// In 64 bits: 255*num passes 32 bits from a gradient 2^23 rows tall.
+	at := func(a, b uint8) uint8 { return uint8(int64(a) + (int64(b)-int64(a))*int64(num)/d) }
+	return RGBA{R: at(a.R, b.R), G: at(a.G, b.G), B: at(a.B, b.B), A: 255}
 }
