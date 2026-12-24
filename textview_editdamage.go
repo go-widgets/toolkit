@@ -13,6 +13,7 @@ type shownFrame struct {
 	vbar, hbar    bool
 	preedit       bool
 	top, x, width int // clamped ScrollLine and ScrollX, widest line in runes
+	gutter        int // pixel width of the line-number gutter
 }
 
 // noteFrame records the frame Draw is painting. The lines are copied only when
@@ -25,6 +26,7 @@ func (t *TextView) noteFrame(vbar, hbar bool) {
 	}
 	s.vbar, s.hbar, s.preedit = vbar, hbar, t.composition != ""
 	s.top, s.x, s.width = t.clampedScrollLine(), t.clampedScrollX(), t.maxCols()
+	s.gutter = t.gutterWidth()
 	if !s.ok {
 		s.lines, s.ok = append(s.lines[:0], t.lines...), true
 	}
@@ -97,19 +99,12 @@ func (t *TextView) editBounded() bool {
 		t.overlayOnCaret != nil && t.overlayOnCaret(),
 		t.ann.open,
 		shifted && len(t.Decorations) > 0,
-		t.ShowLineNumbers && decimals(len(s.lines)) != decimals(len(t.lines)):
+		// Digits differ in width in some fonts: the same count of them can
+		// still move every row sideways.
+		t.gutterWidth() != s.gutter:
 		return false
 	}
 	vbar, hbar := t.bars()
 	return vbar == s.vbar && hbar == s.hbar &&
 		t.clampedScrollLine() == s.top && t.clampedScrollX() == s.x
-}
-
-// decimals is the number of digits of n >= 0.
-func decimals(n int) int {
-	d := 1
-	for ; n >= 10; n /= 10 {
-		d++
-	}
-	return d
 }
