@@ -5,6 +5,8 @@
 package toolkit
 
 import (
+	"reflect"
+
 	"github.com/go-widgets/mvvm"
 	"github.com/go-widgets/painter"
 )
@@ -141,6 +143,13 @@ func NewCodeEditor(initial string) *CodeEditor {
 	c.HighlightCurrentLine = true
 	c.ShowScrollbars = true // vertical + horizontal bars while the text overflows
 	c.TextView.Highlighter = c.lineSpans
+	// Without Syntax that hook colours nothing, so an edit stays on its rows. A
+	// lexer may recolour later lines, and a host may put its own hook in place
+	// of this one: both repaint the whole view.
+	own := reflect.ValueOf(c.TextView.Highlighter).Pointer()
+	c.TextView.lineLocal = func() bool {
+		return c.Syntax == nil && reflect.ValueOf(c.TextView.Highlighter).Pointer() == own
+	}
 	// The band is the caret line's alone and goes through a private hook, so the
 	// exported RowBackground stays free for the host: a caret move damages the two
 	// bands (the line left, the line reached) and the caret cells, unless the host

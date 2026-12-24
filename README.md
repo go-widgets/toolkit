@@ -490,7 +490,19 @@ calling `Scene.Invalidate`:
 - **`TextView`** now reports its own damage: edits, selection, scroll, focus, IME
   preview, annotations, minimap marks and font. A caret move or blink damages
   only the two caret cells (the whole view when a `RowBackground` is set; the
-  `CodeEditor` below adds its two current-line bands).
+  `CodeEditor` below adds its two current-line bands). An edit that keeps the
+  line count damages the rows from the first changed line to the last; one that
+  adds or removes lines (Enter, a joining Backspace, a multi-line paste, undo)
+  damages from the first changed line to the bottom. The minimap and the
+  scrollbar thumbs are added when they move. With a font other than the
+  built-in bitmap, whose glyphs can leave their row, the damage takes in a
+  glyph height above and below. The whole view is still repainted
+  when an edit can reach further: an IME preview, a `RowBackground` or a
+  `Highlighter` of your own, `CodeEditor` with `Syntax` (a line can re-colour
+  later ones), the completion popup or the annotation panel open, a change of
+  scroll offset, scrollbars or gutter width, a line-count change with
+  `Decorations`, a selection, or a text set from outside. Rows outside the
+  damage are still walked by `Draw`.
 - **`virtual.VirtualList`** now reports its own damage: wheel and programmatic
   scrolling, and every change to its model. Replacing one item (`Set`) whose
   row height is unchanged damages only that row; a changed height rebuilds the
