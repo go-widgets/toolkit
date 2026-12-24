@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"strings"
 	"unicode"
+	"unicode/utf8"
 
 	"github.com/go-widgets/painter"
 )
@@ -133,6 +134,11 @@ func (f *fallbackFont) runs(text string) []fbRun {
 
 // Measure sums each run's width in its own face, so the total matches Draw.
 func (f *fallbackFont) Measure(text string) int {
+	// One ASCII character is one run: ask its face directly, without building
+	// the runs. A character grid measures that way at every layout.
+	if len(text) == 1 && text[0] < utf8.RuneSelf {
+		return f.pick(rune(text[0])).Measure(text)
+	}
 	total := 0
 	for _, run := range f.runs(text) {
 		total += run.font.Measure(run.text)
