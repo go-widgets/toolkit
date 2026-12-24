@@ -84,3 +84,29 @@ func TestTerminalViewCellDamageTakesInTheMargin(t *testing.T) {
 		}
 	}
 }
+
+// Every background of a row is painted before its glyphs: a coloured cell to
+// the right does not erase the lean of the W.
+func TestTerminalViewNeighbourBackgroundKeepsTheInk(t *testing.T) {
+	f := italic(t, newTTFace(t, testFontTTF, 32))
+	v := NewTerminalView(3, 1)
+	v.SetFont(f)
+	w, h := 3*gridCellAdvance(f), gridCellHeight(f)
+	v.SetBounds(Rect{W: w, H: h})
+	v.DefaultFG, v.DefaultBG = RGBA{A: 255}, RGBA{R: 255, G: 255, B: 255, A: 255}
+	v.Put(1, 0, 'W')
+	v.SetCell(2, 0, ' ', v.DefaultFG, RGBA{R: 255, A: 255})
+	buf := make([]byte, w*h*4)
+	v.Draw(painter.NewPixelPainter(buf, w, h), DefaultLight())
+	ink := 0
+	for x := 2 * v.CellWidth(); x < w; x++ {
+		for y := range h {
+			if buf[(y*w+x)*4] != 255 {
+				ink++
+			}
+		}
+	}
+	if ink == 0 {
+		t.Error("the coloured cell to the right erased the lean of the W")
+	}
+}
