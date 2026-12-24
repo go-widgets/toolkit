@@ -66,8 +66,9 @@ func markRowInk(d *Damager, f Font, r Rect, rowH, height int) {
 // and whether that can be known.
 //
 // The built-in bitmap stays inside it. A TrueType mask may leave it (stacked
-// accents rise above), by up to its reach (one line height): drawShaped cuts
-// what would go further. A fallback chain gets the tallest face's: its faces may differ in size from the primary,
+// accents rise above), by up to its reach (one line height, or the em size of a
+// face with no line metrics): drawShaped cuts what would go further. A fallback
+// chain gets the tallest face's: its faces may differ in size from the primary,
 // whose metrics lay the lines out. A synthetic style paints where its base does.
 // A Font of the host's own may paint anywhere.
 func inkOverhang(f Font) (h int, known bool) {
