@@ -19,11 +19,15 @@ func TestWallpaperBoundedSurfaceKeepsItsTiles(t *testing.T) {
 	for i := 0; i < len(red); i += 4 {
 		red[i], red[i+3] = 255, 255
 	}
-	p := surface(64, 64)
-	drawWallpaper(p, NewWallpaper(red, side, side, WallpaperTile), Rect{X: 32 - side, Y: 32 - side, W: 2 * side, H: 2 * side})
-	for _, at := range [][2]int{{0, 0}, {63, 0}, {0, 63}, {63, 63}} {
-		if got := p.Buf[(at[1]*64+at[0])*4]; got != 255 {
-			t.Errorf("pixel %v: red %d, want the tile", at, got)
+	// The charge does not depend on where the painter's origin is.
+	for _, origin := range []int{0, 1000} {
+		p := surface(64, 64)
+		p.PushTranslate(-origin, -origin)
+		drawWallpaper(p, NewWallpaper(red, side, side, WallpaperTile), Rect{X: origin + 32 - side, Y: origin + 32 - side, W: 2 * side, H: 2 * side})
+		for _, at := range [][2]int{{0, 0}, {63, 0}, {0, 63}, {63, 63}} {
+			if got := p.Buf[(at[1]*64+at[0])*4]; got != 255 {
+				t.Errorf("origin %d, pixel %v: red %d, want the tile", origin, at, got)
+			}
 		}
 	}
 }
