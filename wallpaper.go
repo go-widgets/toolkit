@@ -124,8 +124,8 @@ func (w *Wallpaper) paintFallback(p painter.Painter, r Rect, theme *Theme) {
 		return
 	}
 	// Only the rows that show, each coloured by its place in the whole of r.
-	_, _, ylo, yhi := wallpaperSpans(p, r)
-	for row := ylo; row < ylo+min(yhi-ylo, maxRuns); row++ {
+	xlo, xhi, ylo, yhi := wallpaperSpans(p, r)
+	for row := ylo; row < ylo+min(yhi-ylo, wallpaperRuns(xhi-xlo)); row++ {
 		fillRect(p, r.X, r.Y+row, r.W, 1, lerpRGBA(top, w.Bottom, row, r.H))
 	}
 }
@@ -166,8 +166,10 @@ func (w *Wallpaper) paintTile(p painter.Painter, r Rect) {
 	// corner of r, and the clip trims the blocks that run off its edges. Blocks
 	// are counted rather than compared with an end, which could wrap.
 	x0, y0 := xlo-xlo%tw, ylo-ylo%th
-	nx := min((xhi-1-x0)/tw+1, maxRuns)
-	ny := min((yhi-1-y0)/th+1, max(1, maxRuns/nx))
+	// tw*th fits an int since src holds that many pixels.
+	runs := wallpaperRuns(tw * th)
+	nx := min((xhi-1-x0)/tw+1, runs)
+	ny := min((yhi-1-y0)/th+1, max(1, runs/nx))
 	for j := 0; j < ny; j++ {
 		for i := 0; i < nx; i++ {
 			blitImage(p, Rect{X: r.X + (x0 + i*tw), Y: r.Y + (y0 + j*th), W: tw, H: th}, r, src, tw, th)
@@ -175,12 +177,21 @@ func (w *Wallpaper) paintTile(p painter.Painter, r Rect) {
 	}
 }
 
-// maxRuns is the most gradient rows, or tile blits, one Draw asks for. It only
-// matters on a back-end that translates and reports no clip, which nothing else
-// bounds, and is far past a real surface. It counts calls, from the first row or
-// tile of the part wallpaperSpans returns, and not the pixels a back-end then
-// works on for each. A variable so that a test can reach the bound.
-var maxRuns = 1 << 24
+// maxRuns is the most gradient rows, or tile blits, one Draw asks for, and
+// maxRunPixels the most pixels those calls cover together. They only matter on a
+// back-end that translates and reports no clip, which nothing else bounds, and
+// are far past a real surface. Both count from the first row or tile of the part
+// wallpaperSpans returns. Variables so that a test can reach the bounds.
+var (
+	maxRuns      = 1 << 24
+	maxRunPixels = 1 << 28
+)
+
+// wallpaperRuns is how many calls of n pixels each one Draw may ask for: at
+// least one, whatever its size.
+func wallpaperRuns(n int) int {
+	return min(maxRuns, max(1, maxRunPixels/max(1, n)))
+}
 
 // wallpaperSpans is the part of r that can show: inside the clip in force when
 // p reports one, and inside the surface when p does not translate. It does not
