@@ -238,3 +238,23 @@ func benchTile(b *testing.B, side int) {
 		w.Draw(p, th)
 	}
 }
+
+// Nothing to show costs nothing: not even the block of a small tile.
+func TestTileOffTheSurfaceAllocatesNothing(t *testing.T) {
+	p := countingSurface(8, 8)
+	w := NewWallpaper(gradient(1, 1), 1, 1, WallpaperTile)
+	w.SetBounds(Rect{X: 100, Y: 100, W: 50, H: 50})
+	th := DefaultLight()
+	if n := testing.AllocsPerRun(10, func() { w.Draw(p, th) }); n != 0 {
+		t.Fatalf("%v allocations for a wallpaper that does not show", n)
+	}
+}
+
+// A tile that needs no repeating is drawn from the picture itself, not a copy.
+func TestTileBlockKeepsALargeTile(t *testing.T) {
+	src := gradient(200, 200)
+	out, w, h := tileBlock(src, 200, 200)
+	if &out[0] != &src[0] || w != 200 || h != 200 {
+		t.Fatalf("tileBlock copied a %dx%d picture into %dx%d", 200, 200, w, h)
+	}
+}
