@@ -47,11 +47,16 @@ func TestTerminalFitsBoundsAndResizes(t *testing.T) {
 	term.OnResize = nil
 	term.SetBounds(Rect{W: 100, H: 100})
 
+	// A font without metrics at a scale so small that even the fallback
+	// cell rounds to nothing.
+	was := MetricScale()
+	defer SetMetricScale(was)
+	SetMetricScale(0.01)
 	z := NewTerminal(5, 5, 0)
 	z.Font = zeroFont{}
 	z.SetBounds(Rect{W: 100, H: 100})
 	if c, _ := z.Screen().Size(); c != 5 {
-		t.Error("a font without metrics resized the grid")
+		t.Error("an empty cell resized the grid")
 	}
 	buf := makeSurface(100, 100)
 	z.Draw(newP(buf, 100), DefaultLight()) // fills, draws no cell
