@@ -38,8 +38,8 @@ func TestTerminalViewCellSizeChangesReport(t *testing.T) {
 	}
 }
 
-// Draw clips each glyph to its cell, so a cell smaller than the glyph box still
-// reports exactly one cell.
+// The bitmap font has no margin and Draw clips each of its glyphs to its cell,
+// so a cell smaller than the glyph box still reports exactly one cell.
 func TestTerminalViewSmallCellReportsOneCell(t *testing.T) {
 	tv := NewTerminalView(4, 2)
 	tv.SetCellSize(3, 4)
