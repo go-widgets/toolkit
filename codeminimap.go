@@ -204,11 +204,15 @@ func spanColorAt(spans []TextSpan, idx int, fallback RGBA) RGBA {
 	return fallback
 }
 
-// forEachSegment walks the whole overview and calls cb with the device rectangle
-// and colour of every token segment it would paint, so Draw (which paints) and
-// segmentCount (which tallies) share one geometry. It is a no-op when the widget
-// has no area or no lines.
-func (m *CodeMinimap) forEachSegment(neutral RGBA, cb func(rect Rect, c RGBA)) {
+// segmentH is the height of a segment in a row rowH tall: a 1px gap between
+// rows.
+func segmentH(rowH int) int { return atLeast1(rowH - scaled(1)) }
+
+// forEachSegment walks the drawn rows [first, end) of the overview and calls cb
+// with the device rectangle and colour of every token segment it would paint, so
+// Draw (which paints) and segmentCount (which tallies) share one geometry. It is
+// a no-op when the widget has no area or no lines.
+func (m *CodeMinimap) forEachSegment(neutral RGBA, first, end int, cb func(rect Rect, c RGBA)) {
 	r := m.Bounds()
 	n := len(m.lines)
 	rowH, displayRows := m.metrics()
@@ -221,8 +225,8 @@ func (m *CodeMinimap) forEachSegment(neutral RGBA, cb func(rect Rect, c RGBA)) {
 	// least one column of segments instead of collapsing to nothing.
 	usableW := atLeast1(r.W - 2*pad)
 	maxCols := atLeast1(usableW / charW)
-	segH := atLeast1(rowH - scaled(1)) // a 1px gap between rows
-	for row := 0; row < displayRows; row++ {
+	segH := segmentH(rowH)
+	for row := first; row < end; row++ {
 		i := lineForRow(row, displayRows, n)
 		y := r.Y + row*rowH
 
@@ -257,7 +261,8 @@ func (m *CodeMinimap) forEachSegment(neutral RGBA, cb func(rect Rect, c RGBA)) {
 // multi-token rows (not one solid bar per line) without rendering a surface.
 func (m *CodeMinimap) segmentCount(neutral RGBA) int {
 	n := 0
-	m.forEachSegment(neutral, func(Rect, RGBA) { n++ })
+	_, displayRows := m.metrics()
+	m.forEachSegment(neutral, 0, displayRows, func(Rect, RGBA) { n++ })
 	return n
 }
 
@@ -278,7 +283,11 @@ func (m *CodeMinimap) Draw(p painter.Painter, theme *Theme) {
 		return
 	}
 
-	m.forEachSegment(theme.OnSurface, func(seg Rect, c RGBA) {
+	// Only the rows that can show in the clip: a repaint of the damage next to
+	// the overview must not split every line of it into runes again.
+	rowH, displayRows := m.metrics()
+	first, end := rowsInClip(p, r.Y, rowH, 0, segmentH(rowH), displayRows)
+	m.forEachSegment(theme.OnSurface, first, end, func(seg Rect, c RGBA) {
 		fillRect(p, seg.X, seg.Y, seg.W, seg.H, c)
 	})
 
