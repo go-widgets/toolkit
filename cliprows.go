@@ -45,12 +45,29 @@ func (t *TextView) rowInk() (above, below int, known bool) {
 	return max(lineGap()/2, 2) + h, t.glyphHeight() + lineGap() + h, known
 }
 
+// markRowInk reports damaged the row at r, local to a widget height pixels
+// tall, padded by the room a glyph drawn with f may take outside its line box. A
+// font whose reach is unknown costs the whole widget. rowH is the full row
+// pitch: a line box taller than that, centred in its row, leaves it on both
+// sides.
+func markRowInk(d *Damager, f Font, r Rect, rowH, height int) {
+	h, known := inkOverhang(f)
+	if !known {
+		d.MarkDirty()
+		return
+	}
+	h += max(f.Height()-rowH+1, 0) / 2
+	y0 := max(r.Y-h, 0)
+	y1 := min(r.Y+r.H+h, height)
+	d.MarkDirtyRect(Rect{X: r.X, Y: y0, W: r.W, H: y1 - y0})
+}
+
 // inkOverhang is how far a glyph drawn with f may paint outside its line box,
 // and whether that can be known.
 //
-// The built-in bitmap stays inside it. A TrueType mask is not clipped to it
-// (stacked accents rise above), and gets one line height of its face. A fallback
-// chain gets the tallest face's: its faces may differ in size from the primary,
+// The built-in bitmap stays inside it. A TrueType mask may leave it (stacked
+// accents rise above), by up to its reach (one line height): drawShaped cuts
+// what would go further. A fallback chain gets the tallest face's: its faces may differ in size from the primary,
 // whose metrics lay the lines out. A synthetic style paints where its base does.
 // A Font of the host's own may paint anywhere.
 func inkOverhang(f Font) (h int, known bool) {
@@ -58,10 +75,10 @@ func inkOverhang(f Font) (h int, known bool) {
 	case *bitmapFont:
 		return 0, true
 	case *truetypeFont:
-		return v.height, true
+		return v.reach(), true
 	case *fallbackFont:
 		for _, tt := range v.fonts {
-			h = max(h, tt.height)
+			h = max(h, tt.reach())
 		}
 		return h, true
 	case *syntheticBoldFont:

@@ -258,7 +258,7 @@ func (l *ListBox) rowRect(v int) (Rect, bool) {
 // markItemRow reports the row of item i damaged, when it is on screen.
 func (l *ListBox) markItemRow(i int) {
 	if r, ok := l.rowRect(l.itemVisualRow(i)); ok {
-		l.MarkDirtyRect(r)
+		markRowInk(&l.Damager, l.EffectiveFont(), r, l.rowHeight(), l.Bounds().H)
 	}
 }
 

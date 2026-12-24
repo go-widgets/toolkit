@@ -133,6 +133,10 @@ func newTruetypeFont(parsed *opentype.Font, ttf []byte, sizePx int) *truetypeFon
 	}
 }
 
+// reach is how far ink may go above and below the line box: a line height, or
+// the em size for a face that declares no line metrics.
+func (f *truetypeFont) reach() int { return max(f.height, f.sizePx) }
+
 // Scaled is the same face at factor times its pixel size, built from the parsed
 // font without parsing it again.
 func (f *truetypeFont) Scaled(factor float64) Font {
@@ -213,7 +217,7 @@ func (f *truetypeFont) Draw(p painter.Painter, x, y int, text string, ink RGBA) 
 	// renderer, one rune per cell.
 	if _, isCell := p.(*painter.CellPainter); !isCell {
 		if mp, ok := p.(painter.MaskPainter); ok {
-			f.drawShaped(mp, x, y+f.ascent, text, ink)
+			f.drawShaped(mp, x, y+f.ascent, y-f.reach(), y+f.height+f.reach(), text, ink)
 			return
 		}
 	}
@@ -222,8 +226,9 @@ func (f *truetypeFont) Draw(p painter.Painter, x, y int, text string, ink RGBA) 
 
 // drawShaped shapes + blits text with an explicit baseline (so a fallback chain
 // can align runs from different faces to one common baseline). Returns the pen
-// advance.
-func (f *truetypeFont) drawShaped(mp painter.MaskPainter, x, baseline int, text string, ink RGBA) int {
+// advance. Ink outside the rows [top, bottom) is cut: that window is the line
+// box padded by inkOverhang, which is all the damage of a row covers.
+func (f *truetypeFont) drawShaped(mp painter.MaskPainter, x, baseline, top, bottom int, text string, ink RGBA) int {
 	pen := x
 	for _, g := range f.shaped(text) {
 		// .notdef (index 0) is the shaper's blank-for-unknown; every other
@@ -235,6 +240,10 @@ func (f *truetypeFont) drawShaped(mp painter.MaskPainter, x, baseline int, text 
 		// would stamp itself on top of the next letter.
 		if !invisible(g) {
 			dr, mask, maskp, _, ok := f.face.GlyphMaskIndex(g.GID, pen+g.XOffset, baseline-g.YOffset)
+			// Never past the glyph itself: far off, the window wraps around.
+			cut := min(max(top-dr.Min.Y, 0), dr.Dy())
+			dr.Min.Y += cut
+			dr.Max.Y = min(dr.Max.Y, bottom)
 			// A glyph with an advance but no coverage -- a space -- comes back
 			// with no mask at all. The loop this replaced never noticed, because
 			// an empty rectangle simply never entered its body; handing the
@@ -248,7 +257,7 @@ func (f *truetypeFont) drawShaped(mp painter.MaskPainter, x, baseline int, text 
 			// corner, plus the atlas stride -- rather than a copy of it.
 			mp.DrawMask(
 				Rect{X: dr.Min.X, Y: dr.Min.Y, W: dr.Dx(), H: dr.Dy()},
-				mask.Pix[mask.PixOffset(maskp.X, maskp.Y):], mask.Stride, ink)
+				mask.Pix[mask.PixOffset(maskp.X, maskp.Y+cut):], mask.Stride, ink)
 		}
 		pen += g.XAdvance
 	}
