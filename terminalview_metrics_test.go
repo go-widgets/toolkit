@@ -108,3 +108,19 @@ func TestTerminalViewTrueTypeCellHoldsEveryASCIIGlyph(t *testing.T) {
 		}
 	}
 }
+
+// A host lays its widgets out again and again, so once the font has shaped the
+// ASCII glyphs, sizing the grid must not allocate.
+func TestTerminalViewSetBoundsDoesNotAllocate(t *testing.T) {
+	f, err := NewTrueTypeFont(testFontTTF, 16)
+	if err != nil {
+		t.Fatal(err)
+	}
+	v := NewTerminalView(4, 2)
+	v.SetFont(f)
+	v.SetBounds(Rect{W: 200, H: 100})
+	n := testing.AllocsPerRun(100, func() { v.SetBounds(Rect{W: 200, H: 100}) })
+	if n != 0 {
+		t.Fatalf("SetBounds allocates %v times", n)
+	}
+}

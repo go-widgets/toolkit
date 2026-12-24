@@ -327,6 +327,9 @@ func (t *TerminalView) resolveCellW() int {
 	return gridCellAdvance(t.EffectiveFont())
 }
 
+// printableASCII is '!' to '~', the glyphs a grid cell must hold.
+const printableASCII = "!\"#$%&'()*+,-./0123456789:;<=>?@ABCDEFGHIJKLMNOPQRSTUVWXYZ[\\]^_`abcdefghijklmnopqrstuvwxyz{|}~"
+
 // gridCellAdvance is the cell width a character grid needs from f: the widest
 // advance among the font's Advance (the monospace contract, a space for a
 // TrueType face) and the printable ASCII glyphs '!'..'~'. For a monospace font
@@ -337,8 +340,9 @@ func (t *TerminalView) resolveCellW() int {
 // so the view still draws and reports a non-empty damage rectangle.
 func gridCellAdvance(f Font) int {
 	w := f.Advance()
-	for r := '!'; r <= '~'; r++ {
-		w = max(w, f.Measure(string(r)))
+	// Slices of a constant do not allocate, and SetBounds runs at every layout.
+	for i := range len(printableASCII) {
+		w = max(w, f.Measure(printableASCII[i:i+1]))
 	}
 	if w <= 0 {
 		return scaled(baseGlyphAdvance)
