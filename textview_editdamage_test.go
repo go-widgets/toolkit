@@ -148,6 +148,9 @@ func TestTextViewEditOutsideTheWindow(t *testing.T) {
 // An edit that leaves the lines as they are paints nothing.
 func TestTextViewIdenticalReplaceReportsNothing(t *testing.T) {
 	v := NewTextView("abcd\nabcd")
+	// With a minimap, which any changed line would repaint.
+	v.ShowScrollbars, v.ShowMinimap = true, true
+	v.SetBounds(Rect{W: 400, H: edH})
 	s := editFixture(v, nil, func() { v.CursorCol().Set(1) })
 	v.ReplaceInput(0, 1, "a")
 	if len(s.got) != 0 {
