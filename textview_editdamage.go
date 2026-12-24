@@ -64,13 +64,14 @@ func (t *TextView) editDamage() {
 		// The search-match bands reach a little below their row band.
 		last = t.rowBandRect(len(now)-suf).Y + max(0, lineGap()/2-2)
 	}
-	// A TrueType mask is not clipped to the line box (stacked accents rise above
-	// it); only the built-in bitmap is known to stay inside its row.
-	if _, ok := t.EffectiveFont().(*bitmapFont); !ok {
-		h, _ := inkOverhang(t.EffectiveFont())
-		first, last = first-h, last+h
+	// A glyph may paint outside its line box (see inkOverhang). A Font of the
+	// host's own says nothing of how far, so no band is safe for it.
+	h, known := inkOverhang(t.EffectiveFont())
+	if !known {
+		t.MarkDirty()
+		return
 	}
-	first, last = max(first, 0), min(last, b.H)
+	first, last = max(first-h, 0), min(last+h, b.H)
 	if last > first {
 		// The full width: without scrollbars a long line paints over the border.
 		t.MarkDirtyRect(Rect{Y: first, W: b.W, H: last - first})

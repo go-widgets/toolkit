@@ -444,6 +444,9 @@ calling `Scene.Invalidate`:
   position as well.
 - **`Entry`** reports its own damage: typing, caret keys, focus, `SetText`, a
   bound `Text()` and an IME preedit repaint the field with no `Invalidate`.
+- **`TextView`** edits report the rows they changed. With a `Font` of your own,
+  an edit reports the whole view instead: the `Font` interface does not say how
+  far a glyph may paint outside its row.
 - **`scene/scenetest.SelfReportOracle`**: a test helper that replays a script of
   model changes without ever calling `Invalidate` and fails when the
   incrementally repainted framebuffer differs from a full `Draw`.
