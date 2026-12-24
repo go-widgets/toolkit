@@ -203,8 +203,8 @@ func (s *PageStrip) SetAspects(sizes [][2]int) {
 	s.offs = nil
 }
 
-// SetImage supplies page i's bitmap: w*h RGBA pixels (len >= w*h*4), nearest-
-// neighbour scaled to the card — render it at the card's pixel size for an exact
+// SetImage supplies page i's bitmap: w*h RGBA pixels (len >= w*h*4), scaled to
+// the card (an enlarged axis takes the nearest source pixel, a reduced one the area mean) — render it at the card's pixel size for an exact
 // picture. The bytes are used as is, not copied. Out-of-range i or a short
 // buffer is ignored. It evicts the farthest resident bitmaps when over budget.
 func (s *PageStrip) SetImage(i int, pix []byte, w, h int) {

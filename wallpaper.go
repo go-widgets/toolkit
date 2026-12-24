@@ -74,7 +74,7 @@ func NewWallpaperGradient(top, bottom RGBA) *Wallpaper {
 
 // hasImage reports whether Pixels is a usable RGBA buffer for the source dims.
 func (w *Wallpaper) hasImage() bool {
-	return w.IW > 0 && w.IH > 0 && len(w.Pixels) >= w.IW*w.IH*4
+	return pixelsFit(w.Pixels, w.IW, w.IH)
 }
 
 // HitTest returns false unless Interactive is set, so by default a full-cover
@@ -129,7 +129,8 @@ func (w *Wallpaper) paintFallback(p painter.Painter, r Rect, theme *Theme) {
 }
 
 // paintCover scales the image to cover the whole rect (aspect-preserved),
-// centred, cropping the overflow — nearest-neighbour.
+// centred, cropping the overflow. A reduced axis is averaged, an enlarged or 1:1
+// axis takes the nearest source pixel (see [blitImage]).
 func (w *Wallpaper) paintCover(p painter.Painter, r Rect) {
 	scaledW, scaledH := r.W, w.IH*r.W/w.IW
 	if scaledH < r.H {

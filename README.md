@@ -74,6 +74,14 @@ the convenience containers (`HBox`/`VBox`/`Grid`/`Frame`/`Dock`/
 face. As of v0.355.0 that includes a `Frame`'s title bar, border and
 padding (`Frame.Padding` is in logical pixels); at scale 1 nothing changes.
 
+**Reduced pictures.** As of v0.443.0 a picture shown smaller than its source
+is area-averaged on the reduced axis instead of sampled: `Image`, `Wallpaper`,
+`MediaCard`, `PostCard`, `LinkCard`, `Browser` page images, `PagedView` and
+every other widget that blits pixels. `Thumbnail` keeps its nearest-sample
+default (`Area` selects the mean), except in a cell of more than 2^24 pixels,
+which is handed to the painter. `painter.CellPainter` still takes one sample
+per terminal cell.
+
 **Native table, tree and tabs.** `NewNativeTable(columns, rows, selected)`,
 `NewNativeTree(nodes, selectedPath)` and `NewNativeTabs(titles, selected)`
 (v0.400.0) hand a window back-end a real `NSTableView` / `NSOutlineView` /

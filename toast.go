@@ -272,7 +272,7 @@ func (t *Toast) acts() []ToastAction {
 
 // hasImage reports whether Pixels is a usable RGBA buffer for the source dims.
 func (t *Toast) hasImage() bool {
-	return t.IW > 0 && t.IH > 0 && len(t.Pixels) >= t.IW*t.IH*4
+	return pixelsFit(t.Pixels, t.IW, t.IH)
 }
 
 // hasIcon reports whether the toast paints a leading icon (image or vector).
