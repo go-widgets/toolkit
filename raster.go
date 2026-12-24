@@ -6,6 +6,7 @@ package toolkit
 
 import (
 	"math"
+	"math/bits"
 	"sync"
 
 	"github.com/go-widgets/painter"
@@ -241,11 +242,20 @@ func blitImage(p painter.Painter, dst, clip Rect, src []byte, srcW, srcH int) {
 
 // maxWalk bounds the destination pixels one blit of the fallback visits, and
 // maxSpan the length of one destination axis it accepts. maxWalk is a whole
-// 16384 x 16384 surface (2^28 pixels) and maxSpan is far longer than a screen;
+// 16384 x 16384 surface (2^28 pixels) and maxSpan is far
+// longer than a screen;
 // they exist so that an absurd rectangle costs a bounded amount of work instead
 // of the product of its sides. Beyond maxWalk the top rows are drawn and the
 // rest is left out, which on a back-end that translates (and so is not bounded
-// by its surface) includes a picture of more than 2^28 pixels.
+// by its surface) includes a picture of more than 2^28 pixels. It is that high on
+// purpose: a back-end that translates is bounded by nothing else, and a long
+// picture on one (2000 x 40000) must keep its bottom rows.
+//
+// The work of one blitReduced is bounded whatever the caller passes. For a
+// visible part of w x h pixels, w*h <= maxWalk, it renders those pixels through
+// one scratch of at most reducedTilePixels, so memory does not follow maxWalk,
+// and it reads at most (srcW+w)*(srcH+h) source pixels: each destination pixel
+// covers its share of the source plus one partly covered pixel on each axis.
 const maxSpan = 1 << 24
 
 // maxWalk is a variable only so that a test can lower it.
@@ -270,11 +280,21 @@ func pixelsFit(src []byte, w, h int) bool {
 	return ok && len(src) >= n
 }
 
-// mulDiv returns a*n/d. On a 32-bit int the product is taken in 64 bits, where a
-// source of 50000 pixels and a destination of 43000 would otherwise wrap; on a
-// 64-bit int the two conversions vanish and it is the plain expression.
+// mulDiv returns a*n/d, for a and n not negative and d positive, held to the
+// largest int. The product is taken in 128 bits, so it cannot wrap on any word
+// size.
 func mulDiv(a, n, d int) int {
-	return int(int64(a) * int64(n) / int64(d))
+	hi, lo := bits.Mul64(uint64(a), uint64(n))
+	var q uint64
+	switch {
+	case hi == 0:
+		q = lo / uint64(d)
+	case hi < uint64(d):
+		q, _ = bits.Div64(hi, lo, uint64(d))
+	default:
+		return maxIntValue
+	}
+	return int(min(q, uint64(maxIntValue)))
 }
 
 // visibleAxis returns the offsets [lo, hi) of an axis of length n, starting at
@@ -326,6 +346,22 @@ func subSat(a, b int64) int64 {
 // the walk, exactly. One that can translate has its pixels clipped by its own
 // PutPixel, and only clip and the work bound apply.
 func visibleSpans(p painter.Painter, dst, clip Rect) (xlo, xhi, ylo, yhi int) {
+	xlo, xhi, ylo, yhi = shownSpans(p, dst, clip)
+	if xhi <= xlo {
+		return 0, 0, 0, 0
+	}
+	// The length is bounded, then added: xlo may be next to the largest int,
+	// where adding the bound first would wrap on a 32-bit int.
+	xhi = xlo + min(xhi-xlo, maxSpan, maxWalk)
+	if rows := maxWalk / (xhi - xlo); yhi-ylo > rows {
+		yhi = ylo + max(rows, 1)
+	}
+	return xlo, xhi, ylo, yhi
+}
+
+// shownSpans is visibleSpans before the walk bound: for a caller that does not
+// work pixel by pixel. All four are 0 when nothing shows.
+func shownSpans(p painter.Painter, dst, clip Rect) (xlo, xhi, ylo, yhi int) {
 	xlo, xhi = visibleAxis(dst.X, dst.W, clip.X, clip.W)
 	ylo, yhi = visibleAxis(dst.Y, dst.H, clip.Y, clip.H)
 	if _, moves := p.(painter.Translator); !moves {
@@ -337,12 +373,6 @@ func visibleSpans(p painter.Painter, dst, clip Rect) (xlo, xhi, ylo, yhi int) {
 	}
 	if xhi <= xlo || yhi <= ylo {
 		return 0, 0, 0, 0
-	}
-	// The length is bounded, then added: xlo may be next to the largest int,
-	// where adding the bound first would wrap on a 32-bit int.
-	xhi = xlo + min(xhi-xlo, maxSpan, maxWalk)
-	if rows := maxWalk / (xhi - xlo); yhi-ylo > rows {
-		yhi = ylo + max(rows, 1)
 	}
 	return xlo, xhi, ylo, yhi
 }
@@ -441,6 +471,17 @@ func sampleNearest(buf []byte, dstW, dstH int, src []byte, srcW, srcH int) {
 // rectEncloses reports whether outer covers every pixel of inner. Rect.Contains
 // answers the same question for a POINT, hence the different name.
 func rectEncloses(outer, inner Rect) bool {
-	return inner.X >= outer.X && inner.Y >= outer.Y &&
-		inner.X+inner.W <= outer.X+outer.W && inner.Y+inner.H <= outer.Y+outer.H
+	return spanEncloses(outer.X, outer.W, inner.X, inner.W) &&
+		spanEncloses(outer.Y, outer.H, inner.Y, inner.H)
+}
+
+// spanEncloses reports whether [o, o+ow) covers [i, i+iw), without forming
+// either end: an end past the int range would wrap. Once i >= o, their distance
+// is exact as a uint.
+func spanEncloses(o, ow, i, iw int) bool {
+	if i < o || ow < 0 {
+		return false
+	}
+	d := uint(i) - uint(o)
+	return d <= uint(ow) && uint(iw) <= uint(ow)-d
 }
