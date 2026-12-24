@@ -681,9 +681,12 @@ func (t *TextView) Draw(p painter.Painter, theme *Theme) {
 	}
 	// eachRow visits the rows that can show in the clip in force: the window
 	// itself, or less when a host repaints only its damage.
-	above, below := t.rowInk()
+	above, below, inkKnown := t.rowInk()
 	eachRow := func(fn func(i, y int)) {
-		first, end := rowsInClip(p, r.Y+textInset(), lineH, above, below, len(t.lines)-start)
+		first, end := 0, len(t.lines)-start
+		if inkKnown {
+			first, end = rowsInClip(p, r.Y+textInset(), lineH, above, below, end)
+		}
 		for i := start + first; i < start+end; i++ {
 			y := r.Y + textInset() + (i-start)*lineH
 			if y >= clipR.Y+clipR.H {

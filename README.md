@@ -513,7 +513,8 @@ calling `Scene.Invalidate`:
   a painter that implements `painter.ClipBounder` (the pixel and cell painters
   do), `Draw` walks only the rows, and the minimap rows, that can show in the
   clip, so `Highlighter` and `RowBackground` are no longer called for the
-  others.
+  others. With a `Font` of your own, whose ink cannot be bounded, every row is
+  still walked. A fallback chain's margins follow its tallest face.
 - **`virtual.VirtualList`** now reports its own damage: wheel and programmatic
   scrolling, and every change to its model. Replacing one item (`Set`) whose
   row height is unchanged damages only that row; a changed height rebuilds the

@@ -11,6 +11,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/go-opentype/fonts/notosansthai"
 	"github.com/go-widgets/painter"
 )
 
@@ -162,5 +163,49 @@ func TestDrawInClipBandWalksOnlyItsRows(t *testing.T) {
 	tv.Draw(p, DefaultLight())
 	if !slices.Equal(seen, []int{4999, 5000}) {
 		t.Fatalf("walked rows %v, want [4999 5000]", seen)
+	}
+}
+
+// A fallback face much taller than the primary one paints far outside the line
+// box the primary's metrics give, on every side the rows are culled on.
+func TestDrawInClipBandWithTallFallbackFace(t *testing.T) {
+	tall, err := NewFallbackFont(newTTFace(t, testFontTTF, 13), newTTFace(t, notosansthai.TTF, 60))
+	if err != nil {
+		t.Fatal(err)
+	}
+	italic, err := NewSyntheticItalicFont(tall)
+	if err != nil {
+		t.Fatal(err)
+	}
+	bold, err := NewSyntheticBoldFont(italic)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, f := range []Font{tall, italic, bold} {
+		c := clipEditor()
+		c.ShowMinimap = false
+		c.SetText(strings.Repeat("Ag ปิ๊ฐู\n", 30))
+		c.SetFont(f)
+		sameInEveryBand(t, c)
+	}
+}
+
+// ownFont is a Font of the host's own: how far it paints is unknown.
+type ownFont struct{ Font }
+
+func TestDrawWithOwnFontWalksEveryRow(t *testing.T) {
+	tv := NewTextView(strings.Repeat("line\n", 100))
+	tv.SetBounds(Rect{W: 200, H: 3000})
+	tv.SetFont(ownFont{NewBitmapFont(1)})
+	seen := 0
+	tv.Highlighter = func(int, string) []TextSpan {
+		seen++
+		return nil
+	}
+	p := painter.NewPixelPainter(make([]byte, 4*200*100), 200, 100)
+	p.PushClip(Rect{W: 200, H: 1})
+	tv.Draw(p, DefaultLight())
+	if seen != len(tv.lines) {
+		t.Fatalf("walked %d rows, want all %d", seen, len(tv.lines))
 	}
 }
