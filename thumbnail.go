@@ -128,7 +128,9 @@ func (t *Thumbnail) hasImage() bool {
 }
 
 // maxThumbPixels bounds the destination a thumbnail samples or averages into a
-// buffer of its own (64 MiB of RGBA); a cell larger than that paints no picture.
+// buffer of its own (64 MiB of RGBA). A cell larger than that gets no buffer:
+// its picture is handed straight to the painter, which averages a reduced axis
+// whatever Area says.
 const maxThumbPixels = 1 << 24
 
 // thumbBytes returns the byte size of the buffer a destination of dst needs, and
@@ -199,6 +201,7 @@ func (t *Thumbnail) drawNearest(p painter.Painter, dst Rect) {
 	}
 	n, ok := thumbBytes(dst)
 	if !ok {
+		blitImage(p, dst, dst, t.Pixels, t.IW, t.IH)
 		return
 	}
 	t.nearBuf = slices.Grow(t.nearBuf[:0], n)[:n]
@@ -210,6 +213,7 @@ func (t *Thumbnail) drawNearest(p painter.Painter, dst Rect) {
 // the destination size has changed since it was made.
 func (t *Thumbnail) drawArea(p painter.Painter, dst Rect) {
 	if _, ok := thumbBytes(dst); !ok {
+		blitImage(p, dst, dst, t.Pixels, t.IW, t.IH)
 		return
 	}
 	if !t.areaValid(dst) {

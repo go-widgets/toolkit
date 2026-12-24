@@ -222,7 +222,7 @@ func TestBlitReducedOfAnInvisibleDestinationDrawsNothing(t *testing.T) {
 	}
 }
 
-// Reducing one axis while enlarging the other still averages the reduced one:
+// Reducing one axis while enlarging the other is still sampled, not averaged:
 // the straight blit is only for a destination at least as big on both.
 func TestThumbnailNearestOfAMixedReductionIsStillNearest(t *testing.T) {
 	const iw, ih = 6, 6

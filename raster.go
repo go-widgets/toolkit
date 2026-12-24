@@ -188,7 +188,9 @@ func dimInk(theme *Theme) RGBA {
 // pixels, scaled into dst and restricted to clip (pass dst for "no restriction
 // beyond the destination itself"). An axis shown smaller than the source is
 // AVERAGED (painter v0.22.0 and later; the fallback below does the same); an
-// axis enlarged or at 1:1 takes one source pixel per destination pixel.
+// axis enlarged or at 1:1 takes one source pixel per destination pixel. The
+// exception is painter.CellPainter, whose DrawImage takes one sample per
+// terminal cell.
 //
 // Widgets showing an image used to spell this out one pixel at a time — Image,
 // Thumbnail, Wallpaper and Browser each carried their own copy of the same two
@@ -238,15 +240,16 @@ func blitImage(p painter.Painter, dst, clip Rect, src []byte, srcW, srcH int) {
 }
 
 // maxWalk bounds the destination pixels one blit of the fallback visits, and
-// maxSpan the length of one destination axis it accepts. Both are far above any
-// picture a window shows (a 16384 x 16384 surface is 2^28 pixels); they exist so
-// that an absurd rectangle costs a bounded amount of work and memory instead of
-// the product of its sides. Beyond maxWalk the top rows are drawn and the rest
-// is left out.
+// maxSpan the length of one destination axis it accepts. maxWalk is a whole
+// 16384 x 16384 surface (2^28 pixels) and maxSpan is far longer than a screen;
+// they exist so that an absurd rectangle costs a bounded amount of work instead
+// of the product of its sides. Beyond maxWalk the top rows are drawn and the
+// rest is left out, which on a back-end that translates (and so is not bounded
+// by its surface) includes a picture of more than 2^28 pixels.
 const maxSpan = 1 << 24
 
 // maxWalk is a variable only so that a test can lower it.
-var maxWalk = 1 << 26
+var maxWalk = 1 << 28
 
 // maxIntValue is the largest int, on every word size.
 const maxIntValue = int(^uint(0) >> 1)
@@ -335,7 +338,9 @@ func visibleSpans(p painter.Painter, dst, clip Rect) (xlo, xhi, ylo, yhi int) {
 	if xhi <= xlo || yhi <= ylo {
 		return 0, 0, 0, 0
 	}
-	xhi = min(xhi, xlo+min(maxSpan, maxWalk))
+	// The length is bounded, then added: xlo may be next to the largest int,
+	// where adding the bound first would wrap on a 32-bit int.
+	xhi = xlo + min(xhi-xlo, maxSpan, maxWalk)
 	if rows := maxWalk / (xhi - xlo); yhi-ylo > rows {
 		yhi = ylo + max(rows, 1)
 	}

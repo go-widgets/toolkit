@@ -23,8 +23,9 @@ const (
 
 // Image paints a caller-supplied RGBA byte buffer into its bounds. An axis shown
 // smaller than the source is area-averaged (premultiplied, fractional edges), an
-// enlarged or 1:1 axis takes the nearest source pixel; Scale selects stretch-to-fill (default) or aspect-preserving
-// fit-and-centre.
+// enlarged or 1:1 axis takes the nearest source pixel; Scale selects
+// stretch-to-fill (default) or aspect-preserving fit-and-centre. A
+// painter.CellPainter is the exception: it takes one sample per terminal cell.
 type Image struct {
 	Base
 	Pixels []byte    // RGBA bytes, W*H*4 in length
