@@ -25,20 +25,22 @@ func (p *translatingFills) FillRect(r painter.Rect, ink RGBA) {
 // very large.
 func TestWallpaperPixelsAreBounded(t *testing.T) {
 	oldRuns, oldPixels := maxRuns, maxRunPixels
-	maxRuns, maxRunPixels = 64, 1<<16
+	maxRuns, maxRunPixels = 1<<20, 1<<16
 	defer func() { maxRuns, maxRunPixels = oldRuns, oldPixels }()
 
 	p := &translatingBlits{PixelPainter: surface(8, 8)}
 	drawWallpaper(p, NewWallpaper(gradient(1, 1), 1, 1, WallpaperTile), Rect{W: 1 << 30, H: 1 << 30})
-	// A 1x1 picture is drawn as a 128x128 block, so four fill the budget.
-	if p.blits != 4 {
-		t.Errorf("%d blits, want 4", p.blits)
+	// A 1x1 picture is drawn as a 128x128 block, of which the 8x8 surface can
+	// hold 64 pixels.
+	if p.blits != 1024 {
+		t.Errorf("%d blits, want 1024", p.blits)
 	}
 
 	q := &translatingFills{translatingBlits: &translatingBlits{PixelPainter: surface(8, 64)}}
-	drawWallpaper(q, NewWallpaperGradient(RGBA{A: 255}, RGBA{R: 255, A: 255}), Rect{W: 1 << 14, H: 64})
-	if q.fills != 4 {
-		t.Errorf("%d gradient bands, want 4", q.fills)
+	drawWallpaper(q, NewWallpaperGradient(RGBA{A: 255}, RGBA{R: 255, A: 255}), Rect{W: 1 << 14, H: 1 << 20})
+	// Each row can paint the 8 pixels of the surface's width.
+	if q.fills != 1<<13 {
+		t.Errorf("%d gradient bands, want %d", q.fills, 1<<13)
 	}
 
 	// A clip beside the wallpaper leaves no width to divide the budget by.
