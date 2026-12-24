@@ -285,7 +285,7 @@ func (t *Terminal) CellWidth() int { return t.cellW }
 func (t *Terminal) CellHeight() int { return t.cellH }
 
 // refit resolves the cell size (the SetCellSize override on each axis where
-// positive, else the font's advance and height) and refits the grid to the
+// positive, else the font's metrics, as TerminalView) and refits the grid to the
 // bounds, telling OnResize when that changes the grid.
 func (t *Terminal) refit() {
 	oc, or := t.Screen().Size()
@@ -300,10 +300,10 @@ func (t *Terminal) fit() {
 	r := t.Bounds()
 	t.cellW, t.cellH = t.pinW, t.pinH
 	if t.cellW <= 0 {
-		t.cellW = t.glyphAdvance()
+		t.cellW = gridCellAdvance(t.EffectiveFont())
 	}
 	if t.cellH <= 0 {
-		t.cellH = t.glyphHeight()
+		t.cellH = gridCellHeight(t.EffectiveFont())
 	}
 	if t.cellW <= 0 || t.cellH <= 0 {
 		return
