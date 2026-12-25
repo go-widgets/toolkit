@@ -456,6 +456,9 @@ calling `Scene.Invalidate`:
   `virtual.VirtualList` or `virtual.VirtualGrid` is cut at the rectangle it is
   given. A renderer that drew into neighbouring rows no longer can; a painter
   without clipping does not enforce it.
+- **`FileTree`** reports its rows, selection, focus ring, footer, drop outline
+  and context menu; **`ColumnBrowser`** reports the columns and preview a pick or
+  `SetRoot` adds or drops.
 - **`scene/scenetest.SelfReportOracle`**: a test helper that replays a script of
   model changes without ever calling `Invalidate` and fails when the
   incrementally repainted framebuffer differs from a full `Draw`.
@@ -609,7 +612,7 @@ the whole composite. A nil interface and a nil pointer are both handled (as in
 `SetDamageSink`); a nil map or func value of a type with methods is not.
 
 The toolkit's own composites follow this rule: `FileChooser` (list, path entry),
-`ColumnBrowser` (one list per column), `FileTree` (in-place name editor),
+`ColumnBrowser` (one list per column), `FileTree` (rows and in-place name editor),
 `Agenda` and `AgendaSidebar` (inline editor), `Spreadsheet` and `Table` (cell editor) and
 `MarkdownEditor` (source pane; the preview pane is damaged when the text
 changes) embed a `Damager`, override `SetDamageSink` to attach an `OffsetSink`

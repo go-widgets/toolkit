@@ -127,6 +127,7 @@ func (cv *ColumnBrowser) SetRoot(rootKey string) {
 		cv.cols = []*browserColumn{col}
 	}
 	cv.relayout()
+	cv.MarkDirty()
 }
 
 // makeColumn lists key via the provider and builds its column, or returns nil
@@ -194,6 +195,8 @@ func (cv *ColumnBrowser) onPick(ci, row int) {
 		}
 	}
 	cv.relayout()
+	// A pick adds or drops columns and the preview, outside the list's row.
+	cv.MarkDirty()
 }
 
 // drawColRow renders one column row: the type icon, the name (elided to the
