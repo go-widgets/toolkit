@@ -148,3 +148,25 @@ func TestInkOverhangOfFallbackAndSyntheticFonts(t *testing.T) {
 		}
 	}
 }
+
+// A font of the host's own may paint anywhere, so a change of a row costs the
+// whole widget, and the renderer is clipped to the widget, not to the row.
+func TestHostRowRendererWithAnUnknownFontIsClippedToTheWidget(t *testing.T) {
+	bounds := Rect{X: 30, Y: 30, W: 120, H: 140}
+	l := NewListBox([]string{"a", "b", "c", "d", "e"})
+	l.Font = ownFont{NewBitmapFont(1)}
+	var row Rect
+	l.ItemRenderer = func(p painter.Painter, _ *Theme, rc Rect, i int, _ string, _ bool, _ RGBA) {
+		if i == 3 {
+			row = rc
+			spill(p, rc)
+		}
+	}
+	l.SetBounds(bounds)
+	got := hostRowPixels(t, func(p painter.Painter) { l.Draw(p, DefaultLight()) })
+	y0 := max(row.Y-40, bounds.Y)
+	want := Rect{X: bounds.X, Y: y0, W: bounds.W, H: min(row.Y+row.H+40, bounds.Y+bounds.H) - y0}
+	if got != want {
+		t.Errorf("renderer painted %v, want %v", got, want)
+	}
+}
