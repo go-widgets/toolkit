@@ -12,10 +12,9 @@ import (
 	"github.com/go-widgets/toolkit/scene/scenetest"
 )
 
-// A TrueType font's advance is the width of a space, so glyphs such as W are
-// far wider than a cell. Draw clips each glyph to its own cell, which keeps the
-// one-cell damage of Put exact whatever the font's metrics.
-func TestTerminalViewTrueTypeGlyphsStayInTheirCell(t *testing.T) {
+// A TrueType glyph box may reach past the cell, and a CJK one is far wider than
+// it. Draw clips each glyph to the cell and its margin, which is what Put damages.
+func TestTerminalViewTrueTypeGlyphDamage(t *testing.T) {
 	data, err := os.ReadFile("../../testdata/goregular.ttf")
 	if err != nil {
 		t.Fatal(err)
