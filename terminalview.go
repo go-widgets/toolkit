@@ -33,9 +33,9 @@ type TermCell struct {
 // A grid wants a monospace font. The cell width is the widest advance among
 // the font's Advance and the printable ASCII glyphs, so the cell of a
 // proportional face holds every ASCII advance, and its narrow glyphs leave
-// gaps; pin a width with SetCellSize to override. Draw clips each glyph to its
-// cell, so ink reaching past the advance (a descender's tail, an italic lean)
-// is still cut. A font that reports no
+// gaps; pin a width with SetCellSize to override. Ink reaching past the advance
+// (a descender's tail, an italic lean) is drawn into the neighbouring cells, up
+// to glyphMargin, and cut beyond it. A font that reports no
 // width or height falls back to the default bitmap font's metrics. Full-width
 // (East Asian Wide) characters are not handled: each rune takes one cell.
 type TerminalView struct {
@@ -100,15 +100,33 @@ type TerminalView struct {
 // drawn yet) it reports the whole view rather than an empty rectangle, which
 // the sink would read as "whole widget" anyway.
 //
-// Draw clips every glyph to its own cell, so one cell's rectangle is the exact
-// damage whatever the font's advance and glyph box are.
+// Draw clips every glyph to its cell's row and to glyphMargin on each side of
+// the cell, so the cell widened by that margin is the whole damage whatever the
+// font's advance and glyph box are.
 func (t *TerminalView) markCell(col, row int) {
 	if t.cellW <= 0 || t.cellH <= 0 {
 		t.MarkDirty()
 		return
 	}
+	x, w := col*t.cellW, t.cellW
+	if m := t.glyphMargin(); m > 0 {
+		// The margin stays inside the view; the cell itself is never cut.
+		x0 := max(0, x-m)
+		x1 := min(x+w+m, max(t.Bounds().W, x+w))
+		x, w = x0, x1-x0
+	}
 	// MarkDirtyRect takes widget-local coordinates: the scene adds the view's origin.
-	t.MarkDirtyRect(Rect{X: col * t.cellW, Y: row * t.cellH, W: t.cellW, H: t.cellH})
+	t.MarkDirtyRect(Rect{X: x, Y: row * t.cellH, W: w, H: t.cellH})
+}
+
+// glyphMargin is how far past its cell, on the left and on the right, a glyph
+// may paint: nothing for the bitmap font, whose glyphs stay in their advance,
+// and the font's inkOverhang otherwise (a descender's left hook, an italic
+// lean). Draw enforces it with a clip, so it bounds the damage of a cell even
+// for a font whose ink cannot be bounded.
+func (t *TerminalView) glyphMargin() int {
+	m, _ := inkOverhang(t.EffectiveFont())
+	return max(0, m)
 }
 
 // syncCursor damages the cell the block cursor left and the one it reached,
@@ -349,7 +367,7 @@ const printableASCII = "!\"#$%&'()*+,-./0123456789:;<=>?@ABCDEFGHIJKLMNOPQRSTUVW
 // TrueType face) and the printable ASCII glyphs '!'..'~'. For a monospace font
 // every glyph measures the same, so this is exactly Advance (one column more
 // under synthetic bold, which paints that column); for a proportional face it is
-// its widest ASCII advance. Advances only: ink past them is clipped by Draw. A
+// its widest ASCII advance. Advances only: ink past them is Draw's margin. A
 // font reporting no width at all (Advance and every glyph 0) falls back to the
 // default bitmap font's advance, so the view still draws and reports a non-empty
 // damage rectangle.
@@ -435,38 +453,67 @@ func (t *TerminalView) Draw(p painter.Painter, theme *Theme) {
 		defer clr.PopClip()
 	}
 	fillRect(p, r.X, r.Y, r.W, r.H, defBG)
+	// colors are the cell's own, before the cursor inverts them.
+	colors := func(cell TermCell) (fg, bg RGBA) {
+		fg, bg = cell.FG, cell.BG
+		if fg.A == 0 {
+			fg = defFG
+		}
+		if bg.A == 0 {
+			bg = defBG
+		}
+		return fg, bg
+	}
+	cursorCol, cursorRow := -1, -1
+	if t.CursorVisible().Get() {
+		cursorCol, cursorRow = t.CursorCol().Get(), t.CursorRow().Get()
+	}
+	margin := 0
+	if canClip {
+		margin = t.glyphMargin()
+	}
+	glyph := func(x, y, m int, ru rune, fg RGBA) {
+		if canClip {
+			clr.PushClip(painter.Rect{X: x - m, Y: y, W: t.cellW + 2*m, H: t.cellH})
+		}
+		t.drawText(p, x, y, string(ru), fg)
+		if canClip {
+			clr.PopClip()
+		}
+	}
 	for row := 0; row < t.Rows; row++ {
+		y := r.Y + row*t.cellH
+		// Every background of the row first, so that a cell's background does
+		// not cover the ink its neighbour leans into it.
 		for col := 0; col < t.Cols; col++ {
-			cell := t.Cells[row*t.Cols+col]
-			fg := cell.FG
-			if fg.A == 0 {
-				fg = defFG
+			fg, bg := colors(t.Cells[row*t.Cols+col])
+			if col == cursorCol && row == cursorRow {
+				bg = fg
 			}
-			bg := cell.BG
-			if bg.A == 0 {
-				bg = defBG
-			}
-			if t.CursorVisible().Get() && col == t.CursorCol().Get() && row == t.CursorRow().Get() {
-				fg, bg = bg, fg
-			}
-			x := r.X + col*t.cellW
-			y := r.Y + row*t.cellH
 			if bg != defBG {
 				// Only cells that diverge from the clear colour need
 				// their own span; the rest are already painted.
-				fillRect(p, x, y, t.cellW, t.cellH, bg)
+				fillRect(p, r.X+col*t.cellW, y, t.cellW, t.cellH, bg)
 			}
-			if cell.Rune != 0 && cell.Rune != ' ' {
-				// A glyph never leaves its own cell, whatever the font's
-				// metrics say: the damage of one cell is then exact.
-				if canClip {
-					clr.PushClip(painter.Rect{X: x, Y: y, W: t.cellW, H: t.cellH})
-				}
-				t.drawText(p, x, y, string(cell.Rune), fg)
-				if canClip {
-					clr.PopClip()
-				}
+		}
+		for col := 0; col < t.Cols; col++ {
+			cell := t.Cells[row*t.Cols+col]
+			if cell.Rune == 0 || cell.Rune == ' ' {
+				continue
 			}
+			x := r.X + col*t.cellW
+			fg, bg := colors(cell)
+			if col != cursorCol || row != cursorRow {
+				glyph(x, y, margin, cell.Rune, fg)
+				continue
+			}
+			// Under the block cursor the glyph takes the background colour.
+			// Outside the block that colour would not show, so the ink that
+			// leans out of the cell keeps the glyph's own.
+			if margin > 0 {
+				glyph(x, y, margin, cell.Rune, fg)
+			}
+			glyph(x, y, 0, cell.Rune, bg)
 		}
 	}
 }
