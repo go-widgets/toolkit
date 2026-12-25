@@ -51,15 +51,35 @@ func (t *TextView) rowInk() (above, below int, known bool) {
 // pitch: a line box taller than that, centred in its row, leaves it on both
 // sides.
 func markRowInk(d *Damager, f Font, r Rect, rowH, height int) {
-	h, known := inkOverhang(f)
+	h, known := rowInkReach(f, rowH)
 	if !known {
 		d.MarkDirty()
 		return
 	}
-	h += max(f.Height()-rowH+1, 0) / 2
 	y0 := max(r.Y-h, 0)
 	y1 := min(r.Y+r.H+h, height)
 	d.MarkDirtyRect(Rect{X: r.X, Y: y0, W: r.W, H: y1 - y0})
+}
+
+// rowInkReach is how far above and below its rectangle a row of pitch rowH,
+// drawn with f, is taken to paint.
+func rowInkReach(f Font, rowH int) (h int, known bool) {
+	h, known = inkOverhang(f)
+	return h + max(f.Height()-rowH+1, 0)/2, known
+}
+
+// hostRowClip is the clip a host's row renderer draws under: the part of bounds
+// that markRowInk reports when that row changes, so that nothing the host paints
+// outlives a repaint of the row. A font whose reach is unknown costs the whole
+// widget there, and bounds here.
+func hostRowClip(f Font, row, bounds Rect) Rect {
+	h, known := rowInkReach(f, row.H)
+	if !known {
+		return bounds
+	}
+	y0 := max(row.Y-h, bounds.Y)
+	y1 := min(row.Y+row.H+h, bounds.Y+bounds.H)
+	return Rect{X: row.X, Y: y0, W: row.W, H: max(y1-y0, 0)}
 }
 
 // inkOverhang is how far a glyph drawn with f may paint outside its line box,

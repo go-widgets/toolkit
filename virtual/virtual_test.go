@@ -603,8 +603,9 @@ func TestDrawClipPushPop(t *testing.T) {
 
 	rp := &recPainter{}
 	v.Draw(rp, theme())
-	if rp.pushes != 1 || rp.pops != 1 {
-		t.Fatalf("clip push/pop = %d/%d, want 1/1", rp.pushes, rp.pops)
+	// The viewport's, and one around each of the 5 rows' Render.
+	if rp.pushes != 6 || rp.pops != 6 {
+		t.Fatalf("clip push/pop = %d/%d, want 6/6", rp.pushes, rp.pops)
 	}
 	// A painter that cannot clip: overflow path, canClip=false, no panic.
 	v.Draw(plainPainter{}, theme())
@@ -618,8 +619,9 @@ func TestDrawNoOverflow(t *testing.T) {
 
 	rp := &recPainter{}
 	v.Draw(rp, theme())
-	if rp.pushes != 0 || rp.pops != 0 {
-		t.Fatalf("no-overflow must not clip; got %d/%d", rp.pushes, rp.pops)
+	// No viewport clip, only the one around each of the 3 rows' Render.
+	if rp.pushes != 3 || rp.pops != 3 {
+		t.Fatalf("no-overflow clips = %d/%d, want 3/3", rp.pushes, rp.pops)
 	}
 }
 
@@ -925,8 +927,9 @@ func TestVirtualGridDrawGuardsAndClip(t *testing.T) {
 	g.SetBounds(toolkit.Rect{W: 150, H: 100})
 	rp := &recPainter{}
 	g.Draw(rp, theme())
-	if rp.pushes != 1 || rp.pops != 1 {
-		t.Fatalf("grid overflow clip = %d/%d, want 1/1", rp.pushes, rp.pops)
+	// The viewport's, and one around each of the 9 cells' Render.
+	if rp.pushes != 10 || rp.pops != 10 {
+		t.Fatalf("grid overflow clip = %d/%d, want 10/10", rp.pushes, rp.pops)
 	}
 	g.Draw(plainPainter{}, theme()) // canClip=false branch
 
@@ -934,8 +937,8 @@ func TestVirtualGridDrawGuardsAndClip(t *testing.T) {
 	g.SetBounds(toolkit.Rect{W: 150, H: 1000})
 	rp2 := &recPainter{}
 	g.Draw(rp2, theme())
-	if rp2.pushes != 0 {
-		t.Fatalf("grid no-overflow must not clip, got %d", rp2.pushes)
+	if rp2.pushes != 30 {
+		t.Fatalf("grid no-overflow clips = %d, want one per cell (30)", rp2.pushes)
 	}
 
 	// guard early-returns: nil model, nil render, zero bounds, zero cell.

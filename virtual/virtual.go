@@ -225,7 +225,8 @@ type VirtualList[T any] struct {
 	// InvalidateHeights.
 	RowHeight func(i int) int
 	// Render draws one row into rectangle r (its exact on-screen span). It is
-	// invoked only for rows currently in the viewport.
+	// invoked only for rows currently in the viewport, and what it paints is
+	// clipped to r (by a painter that can clip).
 	Render func(p painter.Painter, th *toolkit.Theme, r toolkit.Rect, i int, item T)
 
 	// ScrollOffset is the pixel offset of the viewport top from the top of the
@@ -589,6 +590,24 @@ func (v *VirtualList[T]) MarkRowDirty(i int) {
 	}
 }
 
+// renderClipped runs a host's render under a clip of r, the rectangle
+// MarkRowDirty and MarkCellDirty report, so that nothing the host paints
+// outlives a repaint of its row or cell. A painter that cannot clip runs it
+// unclipped.
+func renderClipped[T any](
+	render func(p painter.Painter, th *toolkit.Theme, r toolkit.Rect, i int, item T),
+	p painter.Painter, th *toolkit.Theme, r toolkit.Rect, i int, item T,
+) {
+	c, ok := p.(painter.Clipper)
+	if ok {
+		c.PushClip(r)
+	}
+	render(p, th, r, i, item)
+	if ok {
+		c.PopClip()
+	}
+}
+
 // Draw paints only the rows intersecting the viewport, positioning row i at its
 // exact content Y minus the scroll offset. When the content overflows the
 // bounds it pushes a clip rect (if the painter supports Clipper) so the
@@ -672,7 +691,8 @@ type VirtualGrid[T any] struct {
 	// CellSize is every cell's fixed footprint in painter units.
 	CellSize toolkit.Size
 	// Render draws one cell into rectangle r (its exact on-screen span),
-	// invoked only for the cells currently in the viewport.
+	// invoked only for the cells currently in the viewport; what it paints is
+	// clipped to r (by a painter that can clip).
 	Render func(p painter.Painter, th *toolkit.Theme, r toolkit.Rect, i int, item T)
 
 	// ScrollOffset is the pixel offset of the viewport top from the top of the
@@ -1023,7 +1043,7 @@ func (g *VirtualGrid[T]) Draw(p painter.Painter, th *toolkit.Theme) {
 		row := i / c
 		col := i % c
 		rc := toolkit.Rect{X: r.X + col*cw, Y: r.Y + row*ch - off, W: cw, H: ch}
-		g.Render(p, th, rc, i, g.Model.At(i))
+		renderClipped(g.Render, p, th, rc, i, g.Model.At(i))
 	}
 
 	if overflow && canClip {
