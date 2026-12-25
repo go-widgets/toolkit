@@ -27,7 +27,7 @@ type cachedRow struct {
 func (v *VirtualList[T]) drawRow(p painter.Painter, th *toolkit.Theme, r toolkit.Rect, i int, item T) {
 	ip, canBlit := p.(painter.ImagePainter)
 	if v.CacheKey == nil || !canBlit || r.W <= 0 || r.H <= 0 {
-		renderClipped(v.Render, p, th, r, i, item)
+		v.Render(p, th, r, i, item)
 		return
 	}
 	if v.tileBG != v.CacheBackground {

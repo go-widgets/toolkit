@@ -590,24 +590,6 @@ func (v *VirtualList[T]) MarkRowDirty(i int) {
 	}
 }
 
-// renderClipped runs a host's render under a clip of r, the rectangle
-// MarkRowDirty and MarkCellDirty report, so that nothing the host paints
-// outlives a repaint of its row or cell. A painter that cannot clip runs it
-// unclipped.
-func renderClipped[T any](
-	render func(p painter.Painter, th *toolkit.Theme, r toolkit.Rect, i int, item T),
-	p painter.Painter, th *toolkit.Theme, r toolkit.Rect, i int, item T,
-) {
-	c, ok := p.(painter.Clipper)
-	if ok {
-		c.PushClip(r)
-	}
-	render(p, th, r, i, item)
-	if ok {
-		c.PopClip()
-	}
-}
-
 // Draw paints only the rows intersecting the viewport, positioning row i at its
 // exact content Y minus the scroll offset. When the content overflows the
 // bounds it pushes a clip rect (if the painter supports Clipper) so the
@@ -630,6 +612,10 @@ func (v *VirtualList[T]) Draw(p painter.Painter, th *toolkit.Theme) {
 		}
 	}
 
+	// Each row is also clipped to its own rectangle, the one MarkRowDirty
+	// reports, so that nothing the host paints outlives a repaint of its row.
+	rowClip, clipsRows := p.(painter.Clipper)
+
 	y := r.Y + v.idx.prefix(first) - off
 	for k := 0; k < count; k++ {
 		i := first + k
@@ -639,7 +625,13 @@ func (v *VirtualList[T]) Draw(p painter.Painter, th *toolkit.Theme) {
 		if v.OnVisibleRow != nil {
 			v.OnVisibleRow(i, rr, item)
 		}
+		if clipsRows {
+			rowClip.PushClip(rr)
+		}
 		v.drawRow(p, th, rr, i, item)
+		if clipsRows {
+			rowClip.PopClip()
+		}
 		y += hgt
 	}
 	v.sweepCache()
@@ -1037,13 +1029,22 @@ func (g *VirtualGrid[T]) Draw(p painter.Painter, th *toolkit.Theme) {
 		}
 	}
 
+	// Each cell is also clipped to its own rectangle: see VirtualList.Draw.
+	cellClip, clipsCells := p.(painter.Clipper)
+
 	first, count := g.VisibleRange()
 	for k := 0; k < count; k++ {
 		i := first + k
 		row := i / c
 		col := i % c
 		rc := toolkit.Rect{X: r.X + col*cw, Y: r.Y + row*ch - off, W: cw, H: ch}
-		renderClipped(g.Render, p, th, rc, i, g.Model.At(i))
+		if clipsCells {
+			cellClip.PushClip(rc)
+		}
+		g.Render(p, th, rc, i, g.Model.At(i))
+		if clipsCells {
+			cellClip.PopClip()
+		}
 	}
 
 	if overflow && canClip {
