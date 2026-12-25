@@ -410,6 +410,13 @@ func runeText(r rune) string {
 	return string(r)
 }
 
+// glyphMargin is [TerminalView]'s for this terminal's font: how far past its
+// cell, on the left and on the right, a glyph may paint.
+func (t *Terminal) glyphMargin() int {
+	m, _ := inkOverhang(t.EffectiveFont())
+	return max(0, m)
+}
+
 // Draw paints the visible lines (scrolled back by ScrollOffset), the
 // selection, the cursor (when shown and following the output) and the
 // focus ring.
@@ -427,31 +434,61 @@ func (t *Terminal) Draw(p painter.Painter, theme *Theme) {
 	cx, cy, vis := s.Cursor()
 	vis = vis && t.ScrollOffset().Get() == 0
 	clr, canClip := p.(painter.Clipper)
+	margin := 0
+	if canClip {
+		margin = t.glyphMargin()
+	}
+	// A glyph never leaves its cell's row, nor goes further than m to either
+	// side of its cell, nor past the widget: the damage of one cell is then
+	// bounded whatever the font's metrics say. The cell itself is never cut.
+	glyph := func(x, y, m int, ru rune, fg RGBA) {
+		if canClip {
+			x0 := max(x-m, r.X)
+			x1 := min(x+t.cellW+m, max(r.X+r.W, x+t.cellW))
+			clr.PushClip(painter.Rect{X: x0, Y: y, W: x1 - x0, H: t.cellH})
+		}
+		t.drawText(p, x, y, runeText(ru), fg)
+		if canClip {
+			clr.PopClip()
+		}
+	}
+	// shown is what a cell paints with, under the selection and the cursor.
+	shown := func(c vt.Cell, row, col int) (fg, bg RGBA) {
+		fg, bg = t.cellColors(c, fg0, bg0)
+		if t.selected(vt.Pos{Line: first + row, Col: col}) {
+			fg, bg = bg0, theme.Accent
+		}
+		if vis && col == cx && row == cy {
+			fg, bg = bg, fg
+		}
+		return fg, bg
+	}
 	for row := 0; row < rows; row++ {
 		line := s.Line(first + row)
-		for col := 0; col < len(line) && col < cols; col++ {
-			c := line[col]
-			fg, bg := t.cellColors(c, fg0, bg0)
-			if t.selected(vt.Pos{Line: first + row, Col: col}) {
-				fg, bg = bg0, theme.Accent
+		if len(line) > cols {
+			line = line[:cols]
+		}
+		y := r.Y + pad + row*t.cellH
+		// Every background of the row first, so that a cell's background does
+		// not cover the ink its neighbour leans into it.
+		for col, c := range line {
+			if _, bg := shown(c, row, col); bg != bg0 {
+				fillRect(p, r.X+pad+col*t.cellW, y, t.cellW, t.cellH, bg)
 			}
-			if vis && col == cx && row == cy {
-				fg, bg = bg, fg
-			}
-			x, y := r.X+pad+col*t.cellW, r.Y+pad+row*t.cellH
-			if bg != bg0 {
-				fillRect(p, x, y, t.cellW, t.cellH, bg)
-			}
+		}
+		for col, c := range line {
+			fg, _ := shown(c, row, col)
+			x := r.X + pad + col*t.cellW
 			if c.Rune != 0 && c.Rune != ' ' && c.Attr&vt.Conceal == 0 {
-				// A glyph never leaves its own cell, whatever the font's metrics
-				// say: the damage of one cell is then exact.
-				if canClip {
-					clr.PushClip(painter.Rect{X: x, Y: y, W: t.cellW, H: t.cellH})
+				m := margin
+				// The selection and the block cursor ink the glyph for their
+				// own ground. Outside the cell that colour may not show, so
+				// the ink that leans out keeps the cell's own.
+				if own, _ := t.cellColors(c, fg0, bg0); m > 0 && own != fg {
+					glyph(x, y, m, c.Rune, own)
+					m = 0
 				}
-				t.drawText(p, x, y, runeText(c.Rune), fg)
-				if canClip {
-					clr.PopClip()
-				}
+				glyph(x, y, m, c.Rune, fg)
 			}
 			if c.Attr&vt.Underline != 0 {
 				fillRect(p, x, y+t.cellH-1, t.cellW, 1, fg)

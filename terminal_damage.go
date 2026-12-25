@@ -11,7 +11,8 @@ import "github.com/go-widgets/toolkit/vt"
 // state, so a Write compares the cells on display before and after it:
 //
 //   - changed cells: one rectangle per changed row, spanning its first to its
-//     last changed column (the cursor's old and new cell included);
+//     last changed column (the cursor's old and new cell included), widened by
+//     what a glyph may paint beside its cell (nothing for the bitmap font);
 //   - every row changed (a scroll), a different grid size, a scrollback shift
 //     under a selection: the whole widget;
 //   - a selection move: the cells whose highlight flipped, per row;
@@ -61,7 +62,10 @@ func (t *Terminal) markBand(row, lo, hi int) {
 		return
 	}
 	b := t.Bounds()
-	r := Rect{X: t.padDev + lo*t.cellW, Y: t.padDev + row*t.cellH, W: (hi - lo + 1) * t.cellW, H: t.cellH}
+	// The cells, widened by what their glyphs may paint beside them.
+	m := t.glyphMargin()
+	x := max(t.padDev+lo*t.cellW-m, 0)
+	r := Rect{X: x, Y: t.padDev + row*t.cellH, W: t.padDev + (hi+1)*t.cellW + m - x, H: t.cellH}
 	r.W, r.H = min(r.W, b.W-r.X), min(r.H, b.H-r.Y)
 	if r.X < 0 || r.Y < 0 || r.W <= 0 || r.H <= 0 {
 		return // outside the widget: nothing visible
