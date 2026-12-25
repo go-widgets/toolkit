@@ -120,3 +120,27 @@ func TestFileTreeFocusReportsOnce(t *testing.T) {
 		}
 	}
 }
+
+// Reveal and "*" open closed folders, which moves every row below them.
+func TestFileTreeOpeningFoldersSelfReport(t *testing.T) {
+	f := toolkit.NewFileTree(selfReportEntries())
+	d := fileTreeDriver{f}
+	quiet := scenetest.SelfReportOracle(t, f, 200, 160, nil, []func(){
+		d.click(4), // the folders start open: d closes
+		func() { f.Reveal("d/x") },
+		d.click(4), // d closes again
+		func() { f.Selected().Set("a") },
+		d.char("*"), // every sibling of a opens, d included
+	})
+	if quiet != 0 {
+		t.Fatalf("%d steps reached the scene with no damage", quiet)
+	}
+}
+
+// A host may select a path under a folder the tree does not hold.
+func TestFileTreeExpandSiblingsOfAnUnknownFolder(t *testing.T) {
+	f := toolkit.NewFileTree(selfReportEntries())
+	f.SetBounds(toolkit.Rect{W: 200, H: 160})
+	f.Selected().Set("ghost/x")
+	fileTreeDriver{f}.char("*")()
+}

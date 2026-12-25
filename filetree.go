@@ -1276,9 +1276,12 @@ func (f *FileTree) typeAhead(ch string) {
 
 // expandSiblings expands every folder at the selection's level.
 func (f *FileTree) expandSiblings() {
-	// The selection always names a node (or "", the root), so its folder is
-	// one too.
-	for _, c := range f.nodes[parentDir(f.selected.Get())].Children {
+	// A host may select a path the tree does not hold, folder included.
+	dir, ok := f.nodes[parentDir(f.selected.Get())]
+	if !ok {
+		return
+	}
+	for _, c := range dir.Children {
 		if c.Data.(*fileNode).dir && !c.Expanded {
 			c.Expanded = true
 			f.MarkDirty() // the rows below move
