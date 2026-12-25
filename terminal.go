@@ -469,24 +469,32 @@ func (t *Terminal) Draw(p painter.Painter, theme *Theme) {
 			line = line[:cols]
 		}
 		y := r.Y + pad + row*t.cellH
-		// Every background of the row first, so that a cell's background does
-		// not cover the ink its neighbour leans into it.
-		for col, c := range line {
-			if _, bg := shown(c, row, col); bg != bg0 {
-				fillRect(p, r.X+pad+col*t.cellW, y, t.cellW, t.cellH, bg)
+		// Where ink leans out of its cell, every background of the row comes
+		// first, so that a cell's background does not cover what its neighbour
+		// leans into it. Ink that stays in its cell needs no second pass.
+		if margin > 0 {
+			for col, c := range line {
+				if _, bg := shown(c, row, col); bg != bg0 {
+					fillRect(p, r.X+pad+col*t.cellW, y, t.cellW, t.cellH, bg)
+				}
 			}
 		}
 		for col, c := range line {
-			fg, _ := shown(c, row, col)
+			fg, bg := shown(c, row, col)
 			x := r.X + pad + col*t.cellW
+			if margin == 0 && bg != bg0 {
+				fillRect(p, x, y, t.cellW, t.cellH, bg)
+			}
 			if c.Rune != 0 && c.Rune != ' ' && c.Attr&vt.Conceal == 0 {
 				m := margin
 				// The selection and the block cursor ink the glyph for their
 				// own ground. Outside the cell that colour may not show, so
 				// the ink that leans out keeps the cell's own.
-				if own, _ := t.cellColors(c, fg0, bg0); m > 0 && own != fg {
-					glyph(x, y, m, c.Rune, own)
-					m = 0
+				if m > 0 {
+					if own, _ := t.cellColors(c, fg0, bg0); own != fg {
+						glyph(x, y, m, c.Rune, own)
+						m = 0
+					}
 				}
 				glyph(x, y, m, c.Rune, fg)
 			}
