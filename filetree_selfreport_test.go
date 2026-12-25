@@ -142,5 +142,10 @@ func TestFileTreeExpandSiblingsOfAnUnknownFolder(t *testing.T) {
 	f := toolkit.NewFileTree(selfReportEntries())
 	f.SetBounds(toolkit.Rect{W: 200, H: 160})
 	f.Selected().Set("ghost/x")
+	defer func() {
+		if p := recover(); p != nil {
+			t.Fatalf("opening the siblings of a path the tree does not hold panicked: %v", p)
+		}
+	}()
 	fileTreeDriver{f}.char("*")()
 }

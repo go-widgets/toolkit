@@ -457,8 +457,9 @@ calling `Scene.Invalidate`:
   given. A renderer that drew into neighbouring rows no longer can; a painter
   without clipping does not enforce it.
 - **`FileTree`** reports its rows, selection, focus ring, footer, drop outline
-  and context menu; **`ColumnBrowser`** reports the columns and preview a pick or
-  `SetRoot` adds or drops.
+  and context menu (the menu only inside the tree's bounds:
+  [#733](https://github.com/go-widgets/toolkit/issues/733)); **`ColumnBrowser`**
+  reports the columns and preview a pick or `SetRoot` adds or drops.
 - **`scene/scenetest.SelfReportOracle`**: a test helper that replays a script of
   model changes without ever calling `Invalidate` and fails when the
   incrementally repainted framebuffer differs from a full `Draw`.
