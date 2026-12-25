@@ -103,10 +103,14 @@ type ListBox struct {
 	// one-line text render, byte-identical to before this field existed.
 	//
 	// What the renderer paints is clipped to what a change of its row repaints:
-	// rc, plus above and below it the room the font's glyphs may take outside a
-	// line (the whole widget when the font cannot say). A painter that cannot
-	// clip does not enforce this.
+	// rc, plus above and below it the room the glyphs of the list's own font
+	// (EffectiveFont) may take outside a line (the whole widget when the font
+	// cannot say). A painter that cannot clip does not enforce this.
 	ItemRenderer func(p painter.Painter, theme *Theme, rc Rect, index int, item string, selected bool, ink RGBA)
+
+	// rowFont, when set, is the font ItemRenderer draws with: that of the
+	// widget which owns this list.
+	rowFont func() Font
 
 	// Reorderable enables drag-to-reorder (see the type doc). Default
 	// false leaves the ListBox exactly as it behaved before this feature
@@ -263,7 +267,7 @@ func (l *ListBox) rowRect(v int) (Rect, bool) {
 // markItemRow reports the row of item i damaged, when it is on screen.
 func (l *ListBox) markItemRow(i int) {
 	if r, ok := l.rowRect(l.itemVisualRow(i)); ok {
-		markRowInk(&l.Damager, l.EffectiveFont(), r, l.rowHeight(), l.Bounds().H)
+		markRowInk(&l.Damager, l.rowInkFont(), r, l.rowHeight(), l.Bounds().H)
 	}
 }
 
@@ -468,7 +472,7 @@ func (l *ListBox) Draw(p painter.Painter, theme *Theme) {
 			// DataView seam: hand the whole row content rect to the host.
 			rc := Rect{X: cr.X, Y: y, W: cr.W, H: rh}
 			if canClip {
-				clr.PushClip(hostRowClip(l.EffectiveFont(), rc, r))
+				clr.PushClip(hostRowClip(l.rowInkFont(), rc, r))
 			}
 			l.ItemRenderer(p, theme, rc, i, item, hi, ink)
 			if canClip {
@@ -1369,7 +1373,7 @@ func (l *ListBox) drawSectioned(p painter.Painter, theme *Theme) {
 		if l.ItemRenderer != nil {
 			rc := Rect{X: cr.X, Y: y, W: cr.W, H: rh}
 			if canClip {
-				clr.PushClip(hostRowClip(l.EffectiveFont(), rc, r))
+				clr.PushClip(hostRowClip(l.rowInkFont(), rc, r))
 			}
 			l.ItemRenderer(p, theme, rc, row.item, row.text, hi, ink)
 			if canClip {

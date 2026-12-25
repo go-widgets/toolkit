@@ -310,6 +310,7 @@ func NewFileTree(entries []FileEntry) *FileTree {
 	f.tree = NewTreeView(nil)
 	f.tree.HideRoot = true
 	f.tree.RowRenderer = f.drawRow
+	f.tree.rowFont = f.EffectiveFont
 	f.tree.OnActivate = f.activate
 	f.menu = NewContextMenu(NewMenu(nil))
 	f.entries.Subscribe(func([]FileEntry) {

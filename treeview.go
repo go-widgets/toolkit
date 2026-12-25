@@ -59,9 +59,14 @@ type TreeView struct {
 	//
 	// What the renderer paints is clipped to what a change of its row repaints:
 	// the row, chevron and indent included, plus above and below it the room the
-	// font's glyphs may take outside a line (the whole widget when the font
-	// cannot say). A painter that cannot clip does not enforce this.
+	// glyphs of the tree's own font (EffectiveFont) may take outside a line (the
+	// whole widget when the font cannot say). A painter that cannot clip does not
+	// enforce this.
 	RowRenderer func(p painter.Painter, theme *Theme, contentRect Rect, node *TreeNode, selected bool, ink RGBA)
+
+	// rowFont, when set, is the font RowRenderer draws with: that of the widget
+	// which owns this tree.
+	rowFont func() Font
 
 	// extendTo is the MOVING END of a keyboard range extension (Shift + a
 	// movement key), or nil when no extension is in progress. The ANCHOR is
@@ -218,7 +223,7 @@ func (t *TreeView) markNodeRow(n *TreeNode) {
 	}
 	t.flatten()
 	if r, ok := t.rowRect(t.rowOf(n)); ok {
-		markRowInk(&t.Damager, t.EffectiveFont(), r, t.rowHeight(), t.Bounds().H)
+		markRowInk(&t.Damager, t.rowInkFont(), r, t.rowHeight(), t.Bounds().H)
 	}
 }
 
@@ -853,7 +858,7 @@ func (t *TreeView) Draw(p painter.Painter, theme *Theme) {
 			}
 			hc, canClip := p.(painter.Clipper)
 			if canClip {
-				hc.PushClip(hostRowClip(t.EffectiveFont(), Rect{X: r.X, Y: y, W: rowW, H: rh}, r))
+				hc.PushClip(hostRowClip(t.rowInkFont(), Rect{X: r.X, Y: y, W: rowW, H: rh}, r))
 			}
 			t.RowRenderer(p, theme, Rect{X: contentX, Y: y, W: contentW, H: rh}, row.node, isSel, ink)
 			if canClip {

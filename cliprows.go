@@ -111,3 +111,20 @@ func inkOverhang(f Font) (h int, known bool) {
 	}
 	return f.Height(), false
 }
+
+// rowInkFont is the font the rows are drawn with: the list's own, unless the
+// widget that owns the list draws them in its font.
+func (l *ListBox) rowInkFont() Font {
+	if l.rowFont != nil {
+		return l.rowFont()
+	}
+	return l.EffectiveFont()
+}
+
+// rowInkFont is ListBox.rowInkFont for a tree.
+func (t *TreeView) rowInkFont() Font {
+	if t.rowFont != nil {
+		return t.rowFont()
+	}
+	return t.EffectiveFont()
+}

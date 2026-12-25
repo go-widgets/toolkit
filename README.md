@@ -450,7 +450,9 @@ calling `Scene.Invalidate`:
   TrueType and fallback fonts keep row damage.
 - **Host row renderers are clipped.** What `ListBox.ItemRenderer` or
   `TreeView.RowRenderer` paints is cut at what a change of its row repaints: the
-  row, plus the room the font's glyphs may take outside a line. The `Render` of a
+  row, plus the room that font's glyphs may take outside a line — "font" meaning
+  the list's or tree's own one. `FileTree`, `ColumnBrowser` and the completion
+  popup follow the font they draw their rows with. The `Render` of a
   `virtual.VirtualList` or `virtual.VirtualGrid` is cut at the rectangle it is
   given. A renderer that drew into neighbouring rows no longer can; a painter
   without clipping does not enforce it.
