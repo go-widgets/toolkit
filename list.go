@@ -101,7 +101,16 @@ type ListBox struct {
 	// a host can draw an icon + multi-line text, badges, a progress bar, etc.
 	// This is the DataView seam. The zero value (nil) keeps the original
 	// one-line text render, byte-identical to before this field existed.
+	//
+	// What the renderer paints is clipped to what a change of its row repaints:
+	// rc, plus above and below it the room the glyphs of the list's own font
+	// (EffectiveFont) may take outside a line (the whole widget when the font
+	// cannot say). A painter that cannot clip does not enforce this.
 	ItemRenderer func(p painter.Painter, theme *Theme, rc Rect, index int, item string, selected bool, ink RGBA)
+
+	// rowFont, when set, is the font ItemRenderer draws with: that of the
+	// widget which owns this list.
+	rowFont func() Font
 
 	// Reorderable enables drag-to-reorder (see the type doc). Default
 	// false leaves the ListBox exactly as it behaved before this feature
@@ -258,7 +267,7 @@ func (l *ListBox) rowRect(v int) (Rect, bool) {
 // markItemRow reports the row of item i damaged, when it is on screen.
 func (l *ListBox) markItemRow(i int) {
 	if r, ok := l.rowRect(l.itemVisualRow(i)); ok {
-		markRowInk(&l.Damager, l.EffectiveFont(), r, l.rowHeight(), l.Bounds().H)
+		markRowInk(&l.Damager, l.rowInkFont(), r, l.rowHeight(), l.Bounds().H)
 	}
 }
 
@@ -461,7 +470,14 @@ func (l *ListBox) Draw(p painter.Painter, theme *Theme) {
 		fillRect(p, cr.X, y, cr.W, rh, bg)
 		if l.ItemRenderer != nil {
 			// DataView seam: hand the whole row content rect to the host.
-			l.ItemRenderer(p, theme, Rect{X: cr.X, Y: y, W: cr.W, H: rh}, i, item, hi, ink)
+			rc := Rect{X: cr.X, Y: y, W: cr.W, H: rh}
+			if canClip {
+				clr.PushClip(hostRowClip(l.rowInkFont(), rc, r))
+			}
+			l.ItemRenderer(p, theme, rc, i, item, hi, ink)
+			if canClip {
+				clr.PopClip()
+			}
 		} else {
 			// Vertically centre the 7-px glyph inside the row.
 			textY := y + (rh-l.glyphHeight())/2
@@ -1355,7 +1371,14 @@ func (l *ListBox) drawSectioned(p painter.Painter, theme *Theme) {
 		}
 		fillRect(p, cr.X, y, cr.W, rh, bg)
 		if l.ItemRenderer != nil {
-			l.ItemRenderer(p, theme, Rect{X: cr.X, Y: y, W: cr.W, H: rh}, row.item, row.text, hi, ink)
+			rc := Rect{X: cr.X, Y: y, W: cr.W, H: rh}
+			if canClip {
+				clr.PushClip(hostRowClip(l.rowInkFont(), rc, r))
+			}
+			l.ItemRenderer(p, theme, rc, row.item, row.text, hi, ink)
+			if canClip {
+				clr.PopClip()
+			}
 		} else {
 			textY := y + (rh-l.glyphHeight())/2
 			l.drawText(p, cr.X+scaled(4), textY, row.text, ink)

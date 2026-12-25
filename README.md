@@ -448,6 +448,14 @@ calling `Scene.Invalidate`:
   of the `Font` interface, an edit reports the whole view instead: the interface
   does not say how far a glyph may paint outside its row. The toolkit's bitmap,
   TrueType and fallback fonts keep row damage.
+- **Host row renderers are clipped.** What `ListBox.ItemRenderer` or
+  `TreeView.RowRenderer` paints is cut at what a change of its row repaints: the
+  row, plus the room that font's glyphs may take outside a line — "font" meaning
+  the list's or tree's own one. `FileTree`, `ColumnBrowser` and the completion
+  popup follow the font they draw their rows with. The `Render` of a
+  `virtual.VirtualList` or `virtual.VirtualGrid` is cut at the rectangle it is
+  given. A renderer that drew into neighbouring rows no longer can; a painter
+  without clipping does not enforce it.
 - **`scene/scenetest.SelfReportOracle`**: a test helper that replays a script of
   model changes without ever calling `Invalidate` and fails when the
   incrementally repainted framebuffer differs from a full `Draw`.

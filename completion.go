@@ -648,6 +648,7 @@ func (c *CodeEditor) drawCompletion(p painter.Painter, theme *Theme) {
 	lb.ItemRenderer = func(pp painter.Painter, th *Theme, rc Rect, index int, _ string, selected bool, ink RGBA) {
 		c.drawCompletionRow(pp, th, rc, c.compItems[index], selected, ink)
 	}
+	lb.rowFont = c.EffectiveFont
 	lb.SetBounds(pb)
 	lb.Draw(p, theme)
 	strokePopupBorder(p, pb, theme) // the list paints no edge of its own

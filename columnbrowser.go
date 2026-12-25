@@ -149,6 +149,7 @@ func (cv *ColumnBrowser) makeColumn(key string) *browserColumn {
 		cv.drawColRow(p, theme, rc, col, index, ink)
 	}
 	lb.OnActivate = func(row int) { cv.onPick(ci, row) }
+	lb.rowFont = cv.EffectiveFont
 	col.list = lb
 	forwardDamage(cv, lb)
 	return col

@@ -225,7 +225,8 @@ type VirtualList[T any] struct {
 	// InvalidateHeights.
 	RowHeight func(i int) int
 	// Render draws one row into rectangle r (its exact on-screen span). It is
-	// invoked only for rows currently in the viewport.
+	// invoked only for rows currently in the viewport, and what it paints is
+	// clipped to r (by a painter that can clip).
 	Render func(p painter.Painter, th *toolkit.Theme, r toolkit.Rect, i int, item T)
 
 	// ScrollOffset is the pixel offset of the viewport top from the top of the
@@ -611,6 +612,10 @@ func (v *VirtualList[T]) Draw(p painter.Painter, th *toolkit.Theme) {
 		}
 	}
 
+	// Each row is also clipped to its own rectangle, the one MarkRowDirty
+	// reports, so that nothing the host paints outlives a repaint of its row.
+	rowClip, clipsRows := p.(painter.Clipper)
+
 	y := r.Y + v.idx.prefix(first) - off
 	for k := 0; k < count; k++ {
 		i := first + k
@@ -620,7 +625,13 @@ func (v *VirtualList[T]) Draw(p painter.Painter, th *toolkit.Theme) {
 		if v.OnVisibleRow != nil {
 			v.OnVisibleRow(i, rr, item)
 		}
+		if clipsRows {
+			rowClip.PushClip(rr)
+		}
 		v.drawRow(p, th, rr, i, item)
+		if clipsRows {
+			rowClip.PopClip()
+		}
 		y += hgt
 	}
 	v.sweepCache()
@@ -672,7 +683,8 @@ type VirtualGrid[T any] struct {
 	// CellSize is every cell's fixed footprint in painter units.
 	CellSize toolkit.Size
 	// Render draws one cell into rectangle r (its exact on-screen span),
-	// invoked only for the cells currently in the viewport.
+	// invoked only for the cells currently in the viewport; what it paints is
+	// clipped to r (by a painter that can clip).
 	Render func(p painter.Painter, th *toolkit.Theme, r toolkit.Rect, i int, item T)
 
 	// ScrollOffset is the pixel offset of the viewport top from the top of the
@@ -1017,13 +1029,22 @@ func (g *VirtualGrid[T]) Draw(p painter.Painter, th *toolkit.Theme) {
 		}
 	}
 
+	// Each cell is also clipped to its own rectangle: see VirtualList.Draw.
+	cellClip, clipsCells := p.(painter.Clipper)
+
 	first, count := g.VisibleRange()
 	for k := 0; k < count; k++ {
 		i := first + k
 		row := i / c
 		col := i % c
 		rc := toolkit.Rect{X: r.X + col*cw, Y: r.Y + row*ch - off, W: cw, H: ch}
+		if clipsCells {
+			cellClip.PushClip(rc)
+		}
 		g.Render(p, th, rc, i, g.Model.At(i))
+		if clipsCells {
+			cellClip.PopClip()
+		}
 	}
 
 	if overflow && canClip {
