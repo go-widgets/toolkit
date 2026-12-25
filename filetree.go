@@ -306,7 +306,10 @@ func NewFileTree(entries []FileEntry) *FileTree {
 	f.selected = mvvm.NewObservable("")
 	f.marks = mvvm.NewObservableEq[map[string]FileStatus](nil, maps.Equal[map[string]FileStatus])
 	f.statusErr = mvvm.NewObservableEq[error](nil, sameError)
-	f.marks.Subscribe(func(map[string]FileStatus) { f.stale = true })
+	f.marks.Subscribe(func(map[string]FileStatus) {
+		f.stale = true
+		f.MarkDirty()
+	})
 	f.tree = NewTreeView(nil)
 	f.tree.HideRoot = true
 	f.tree.RowRenderer = f.drawRow
@@ -315,6 +318,7 @@ func NewFileTree(entries []FileEntry) *FileTree {
 	f.menu = NewContextMenu(NewMenu(nil))
 	f.entries.Subscribe(func([]FileEntry) {
 		f.stale = true
+		f.MarkDirty()
 		// The host applies a request (create, rename, delete, move, import) to its
 		// store and sets the new list: that is the moment the marks would go stale.
 		f.refreshAfterEntries()
@@ -348,8 +352,9 @@ func (f *FileTree) Reveal(p string) {
 	f.ensure()
 	for d := path.Dir(p); d != "." && d != "/"; d = path.Dir(d) {
 		delete(f.collapsed, d)
-		if n := f.nodes[d]; n != nil {
+		if n := f.nodes[d]; n != nil && !n.Expanded {
 			n.Expanded = true
+			f.MarkDirty() // the rows below move
 		}
 	}
 	f.selected.Set(p)
@@ -490,6 +495,7 @@ func (f *FileTree) request(r FileRequest) {
 // opened.
 func (f *FileTree) activate(n *TreeNode) {
 	fn := n.Data.(*fileNode)
+	defer f.markIfToggled(n, n.Expanded)
 	if fn.dir {
 		if f.pressing {
 			// A press may become a drag of the folder: it opens or closes on
@@ -576,10 +582,12 @@ func (f *FileTree) BeginRename(p string) {
 	f.MarkDirty()
 }
 
-// SetDamageSink attaches the host's sink and forwards the in-place name editor's
-// damage to it, in the tree's coordinates.
+// SetDamageSink attaches the host's sink and forwards to it, in the tree's
+// coordinates, the damage of the rows (selection, scroll, focus) and of the
+// in-place name editor.
 func (f *FileTree) SetDamageSink(s DamageSink) {
 	f.Damager.SetDamageSink(s)
+	forwardDamage(f, f.tree)
 	if f.edit != nil {
 		forwardDamage(f, f.edit.entry)
 	}
@@ -592,13 +600,17 @@ func (f *FileTree) AskDelete(p string) {
 	if n := f.nodes[p]; n == nil || n == f.root {
 		return
 	}
+	defer f.markIfChanged(f.view())
 	f.closeOverlays()
 	f.confirm = p
 }
 
 // Dismiss closes the menu and cancels a rename, a new name or a confirmation:
 // the host calls it when a click lands outside the tree.
-func (f *FileTree) Dismiss() { f.closeOverlays() }
+func (f *FileTree) Dismiss() {
+	defer f.markIfChanged(f.view())
+	f.closeOverlays()
+}
 
 // closeOverlays ends whatever is in progress.
 func (f *FileTree) closeOverlays() {
@@ -759,6 +771,7 @@ func (f *FileTree) Context(x, y int) {
 	f.menu.SetBounds(f.Bounds())
 	r := f.Bounds()
 	f.menu.Popup(r.X+x, r.Y+y)
+	f.MarkDirty() // the menu, possibly moved from another row
 }
 
 // MenuOpen reports whether the context menu is showing.
@@ -1061,8 +1074,10 @@ func (f *FileTree) OnEvent(ev Event) {
 	}
 	f.ensure()
 	f.layout()
+	defer f.markIfChanged(f.view())
 	r := f.Bounds()
 	if f.menu.Open().Get() {
+		f.MarkDirty() // the highlight of the menu's items
 		ev.X += r.X
 		ev.Y += r.Y
 		if ev.Kind == EventKeyDown && ev.Code == "Escape" {
@@ -1161,6 +1176,9 @@ func (f *FileTree) dragMove(ev Event) bool {
 func (f *FileTree) drop() {
 	n, dragging, toggle := f.press, f.dragging, f.toggle
 	f.press, f.dragging, f.toggle = nil, false, nil
+	if toggle != nil {
+		defer f.markIfToggled(toggle, toggle.Expanded)
+	}
 	if !dragging {
 		if toggle != nil {
 			toggle.Expanded = !toggle.Expanded
@@ -1258,11 +1276,15 @@ func (f *FileTree) typeAhead(ch string) {
 
 // expandSiblings expands every folder at the selection's level.
 func (f *FileTree) expandSiblings() {
-	// The selection always names a node (or "", the root), so its folder is
-	// one too.
-	for _, c := range f.nodes[parentDir(f.selected.Get())].Children {
-		if c.Data.(*fileNode).dir {
+	// A host may select a path the tree does not hold, folder included.
+	dir, ok := f.nodes[parentDir(f.selected.Get())]
+	if !ok {
+		return
+	}
+	for _, c := range dir.Children {
+		if c.Data.(*fileNode).dir && !c.Expanded {
 			c.Expanded = true
+			f.MarkDirty() // the rows below move
 		}
 	}
 }
