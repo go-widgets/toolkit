@@ -36,6 +36,16 @@ func TestWallpaperBoundCountsFromTheFirstShownRow(t *testing.T) {
 	}
 }
 
+// A clip and a surface that do not meet leave nothing to show, even where each
+// of them alone shows part of r.
+func TestWallpaperClipOffTheSurfaceAsksForNothing(t *testing.T) {
+	p := surface(64, 64)
+	p.PushClip(Rect{X: 100, W: 10, H: 10})
+	if xlo, xhi, ylo, yhi := wallpaperSpans(p, Rect{W: 200, H: 64}); xlo != 0 || xhi != 0 || ylo != 0 || yhi != 0 {
+		t.Errorf("spans %d %d %d %d, want none", xlo, xhi, ylo, yhi)
+	}
+}
+
 // A rectangle that lies wholly off the surface asks for nothing, whichever
 // axis it misses on.
 func TestWallpaperOffTheSurfaceAsksForNothing(t *testing.T) {
