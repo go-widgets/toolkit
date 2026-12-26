@@ -85,6 +85,44 @@ func TestTerminalSameMetricsFontIsAChange(t *testing.T) {
 	}
 }
 
+// wideFont has the Advance and Height of the font it embeds and wider glyphs:
+// a grid takes its cell from the glyphs, so it is another cell.
+type wideFont struct {
+	Font
+	by int
+}
+
+func (f wideFont) Measure(s string) int { return f.by * f.Font.Measure(s) }
+
+// wideValueFont is wideFont made uncomparable.
+type wideValueFont struct {
+	wideFont
+	_ []int
+}
+
+func TestSameMetricsValueFontWithWiderGlyphsIsAChange(t *testing.T) {
+	base := NewBitmapFont(1)
+	for name, pair := range map[string][2]Font{
+		"comparable":   {wideFont{base, 1}, wideFont{base, 3}},
+		"uncomparable": {wideValueFont{wideFont: wideFont{base, 1}}, wideValueFont{wideFont: wideFont{base, 3}}},
+	} {
+		term, view := NewTerminal(3, 1, 0), NewTerminalView(3, 1)
+		term.Font, view.Font = pair[0], pair[0]
+		term.SetBounds(Rect{W: 400, H: 300})
+		view.SetBounds(Rect{W: 400, H: 300})
+		tw, vw := term.CellWidth(), view.CellWidth()
+		if a := testing.AllocsPerRun(20, func() { term.CheckFields(); view.CheckFields() }); a != 0 {
+			t.Errorf("%s: CheckFields allocates %v times", name, a)
+		}
+		term.Font, view.Font = pair[1], pair[1]
+		drawOnce(term)
+		drawOnce(view)
+		if term.CellWidth() <= tw || view.CellWidth() <= vw {
+			t.Errorf("%s: cells %d and %d wide, want wider than %d and %d", name, term.CellWidth(), view.CellWidth(), tw, vw)
+		}
+	}
+}
+
 // valueFont is a Font used by value and not comparable: comparing it with ==
 // would panic.
 type valueFont struct {

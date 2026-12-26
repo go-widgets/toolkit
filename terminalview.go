@@ -414,6 +414,16 @@ func (t *TerminalView) resolveCellH() int {
 	return gridCellHeight(t.EffectiveFont())
 }
 
+// CheckFields implements [FieldChecker]: a font changed without
+// [TerminalView.SetFont] (the Font field assigned, or the global font replaced)
+// resolves the cell again and reports the whole view, before the scene paints.
+func (t *TerminalView) CheckFields() {
+	if t.bounded && stampFont(t.EffectiveFont()) != t.fitted {
+		t.SetBounds(t.Bounds())
+		t.MarkDirty()
+	}
+}
+
 // CellWidth is the pixel width of one cell (0 before SetBounds).
 func (t *TerminalView) CellWidth() int { return t.cellW }
 
@@ -436,9 +446,9 @@ func (t *TerminalView) CellHeight() int { return t.cellH }
 // get their own span so the final image is unchanged. Draw is a no-op
 // until SetBounds has established a positive cell size.
 //
-// A font changed without [TerminalView.SetFont] (the Font field assigned, or the
-// global font replaced) is taken up here: the cell is resolved again and the
-// whole view reported for the next frame.
+// A font changed without [TerminalView.SetFont] is taken up by
+// [TerminalView.CheckFields] in a scene, and here for a host that calls Draw
+// itself: the cell is resolved again and the whole view reported.
 func (t *TerminalView) Draw(p painter.Painter, theme *Theme) {
 	if t.bounded && stampFont(t.EffectiveFont()) != t.fitted {
 		t.SetBounds(t.Bounds())
