@@ -445,6 +445,11 @@ func (t *Terminal) Draw(p painter.Painter, theme *Theme) {
 		t.MarkDirty()
 	}
 	r := t.Bounds()
+	// An empty box paints nothing; the focus ring's r.W-2 would wrap for a
+	// width near MinInt.
+	if r.Empty() {
+		return
+	}
 	fg0, bg0 := theme.OnSurface, theme.Surface
 	fillRect(p, r.X, r.Y, r.W, r.H, bg0)
 	if t.cellW <= 0 || t.cellH <= 0 {
@@ -466,11 +471,33 @@ func (t *Terminal) Draw(p painter.Painter, theme *Theme) {
 	if canClip && (t.cellW > r.W || t.cellH > r.H) {
 		clr.PushClip(painter.Rect{X: r.X, Y: r.Y, W: r.W, H: r.H})
 		defer clr.PopClip()
+	} else if canClip && (cols > (r.W-pad)/t.cellW || rows > (r.H-pad)/t.cellH) {
+		// So is a grid larger than the box: a host called Screen().Resize.
+		clr.PushClip(painter.Rect{X: r.X, Y: r.Y, W: r.W, H: r.H})
+		defer clr.PopClip()
+	}
+	// A painter that cannot clip is handed nothing that leaves the widget:
+	// fills are intersected with it, and a glyph is drawn only where the cell,
+	// and the font's own glyph box if that is larger, lie wholly inside.
+	fill := func(x, y, w, h int, c RGBA) {
+		q := painter.Rect{X: x, Y: y, W: w, H: h}.Intersect(r)
+		fillRect(p, q.X, q.Y, q.W, q.H, c)
+	}
+	var fontW, fontH int
+	if !canClip {
+		f := t.EffectiveFont()
+		fontW, fontH = gridCellAdvance(f), gridCellHeight(f)
 	}
 	// A glyph never leaves its cell's row, nor the columns x0 to x1 (at most
 	// the margin past its cell), nor the widget: the damage of one cell is then
 	// bounded whatever the font's metrics say. The cell itself is never cut.
 	glyph := func(x, y, x0, x1 int, ru rune, fg RGBA) {
+		if !canClip {
+			box := painter.Rect{X: x, Y: y, W: max(t.cellW, fontW), H: max(t.cellH, fontH)}
+			if box.Intersect(r) != box {
+				return
+			}
+		}
 		if canClip {
 			x0 = max(x0, r.X)
 			x1 = min(x1, max(r.X+r.W, x+t.cellW))
@@ -504,7 +531,7 @@ func (t *Terminal) Draw(p painter.Painter, theme *Theme) {
 		if margin > 0 {
 			for col, c := range line {
 				if _, bg := shown(c, row, col); bg != bg0 {
-					fillRect(p, r.X+pad+col*t.cellW, y, t.cellW, t.cellH, bg)
+					fill(r.X+pad+col*t.cellW, y, t.cellW, t.cellH, bg)
 				}
 			}
 		}
@@ -512,7 +539,7 @@ func (t *Terminal) Draw(p painter.Painter, theme *Theme) {
 			fg, bg := shown(c, row, col)
 			x := r.X + pad + col*t.cellW
 			if margin == 0 && bg != bg0 {
-				fillRect(p, x, y, t.cellW, t.cellH, bg)
+				fill(x, y, t.cellW, t.cellH, bg)
 			}
 			if c.Rune != 0 && c.Rune != ' ' && c.Attr&vt.Conceal == 0 {
 				m := margin
@@ -549,10 +576,10 @@ func (t *Terminal) Draw(p painter.Painter, theme *Theme) {
 				glyph(x, y, x0, x1, c.Rune, fg)
 			}
 			if c.Attr&vt.Underline != 0 {
-				fillRect(p, x, y+t.cellH-1, t.cellW, 1, fg)
+				fill(x, y+t.cellH-1, t.cellW, 1, fg)
 			}
 			if c.Attr&vt.Strike != 0 {
-				fillRect(p, x, y+t.cellH/2, t.cellW, 1, fg)
+				fill(x, y+t.cellH/2, t.cellW, 1, fg)
 			}
 		}
 	}

@@ -586,7 +586,13 @@ calling `Scene.Invalidate`:
   (an italic lean, the hook of a `j`) is drawn into its neighbours, up to the
   margin `TerminalView` allows (none for the bitmap font) and inside its row, and
   each band is widened by that margin, so no glyph leaves the area that is
-  damaged. A host that writes to
+  damaged. `Terminal.Draw` paints nothing outside `Bounds`, also when
+  `Screen().Resize` made the grid larger than the box. With a painter that is
+  not a `painter.Clipper`, backgrounds, underline and strike are cut exactly at
+  the edge, and a glyph whose cell or font box does not fit whole is dropped, not
+  cut; ink leaning past that box (side bearings or accents of a TrueType face, or
+  the host painter's own larger `Text` font) can still leave `Bounds`. A host that
+  writes to
   `Screen()` directly or changes `Palette` calls `MarkDirty()` itself.
   `Spreadsheet`: `SetCell` damages the visible cells whose value changed
   (dependents included; the whole sheet past 8), a selection move the old and

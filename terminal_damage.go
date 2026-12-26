@@ -4,7 +4,11 @@
 
 package toolkit
 
-import "github.com/go-widgets/toolkit/vt"
+import (
+	"math"
+
+	"github.com/go-widgets/toolkit/vt"
+)
 
 // Terminal damage (#672). A Terminal reports what it paints that changed, as
 // [TerminalView] does, but its model ([vt.Screen]) keeps no per-row dirty
@@ -62,8 +66,19 @@ func (t *Terminal) markBand(row, lo, hi int) {
 		return
 	}
 	b := t.Bounds()
+	// A box without area shows nothing. Asked here: for a width near MinInt the
+	// subtraction below would wrap and report a band.
+	if b.Empty() {
+		return
+	}
 	// The cells, widened by what their glyphs may paint beside them.
 	m := t.glyphMargin()
+	// A band ending past the int range (a pinned cell near MaxInt) cannot be
+	// written as a rectangle: the whole widget is reported instead.
+	if hi+1 > (math.MaxInt-t.padDev-m)/t.cellW || row+1 > (math.MaxInt-t.padDev)/t.cellH {
+		t.MarkDirty()
+		return
+	}
 	x := max(t.padDev+lo*t.cellW-m, 0)
 	r := Rect{X: x, Y: t.padDev + row*t.cellH, W: t.padDev + (hi+1)*t.cellW + m - x, H: t.cellH}
 	r.W, r.H = min(r.W, b.W-r.X), min(r.H, b.H-r.Y)
