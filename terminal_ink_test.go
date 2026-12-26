@@ -75,6 +75,54 @@ func TestTerminalDrawsInkPastTheCell(t *testing.T) {
 	}
 }
 
+// Every pixel of a selected or cursor glyph is inked once. Over a selected run
+// the whole glyph takes the selection's ink, the lean into its neighbours too;
+// beside an unselected cell the lean keeps the cell's own ink.
+func TestTerminalSelectedInkIsPaintedOnce(t *testing.T) {
+	face := newTTFace(t, testFontTTF, 32)
+	th := DefaultLight()
+	for _, f := range []Font{face, italic(t, face)} {
+		for _, text := range []string{"j", "W"} {
+			for col := range 3 {
+				for _, span := range [][2]int{{col, col}, {0, 2}, {0, col}, {col, 2}} {
+					v, w, h := inkTerm(f)
+					v.Write([]byte("\x1b[?25l\x1b[1;" + itoa(col+1) + "H" + text))
+					v.selA, v.selB, v.hasSel = tpos(0, span[0]), tpos(0, span[1]), true
+					got := make([]byte, w*h*4)
+					v.Draw(painter.NewPixelPainter(got, w, h), th)
+
+					cw := v.cellW
+					want := make([]byte, w*h*4)
+					p := painter.NewPixelPainter(want, w, h)
+					p.FillRect(painter.Rect{W: w, H: h}, th.Surface)
+					p.FillRect(painter.Rect{X: span[0] * cw, W: (span[1] - span[0] + 1) * cw, H: h}, th.Accent)
+					m := v.glyphMargin()
+					ink := func(x0, x1 int, fg RGBA) {
+						x0, x1 = max(x0, 0), min(x1, w)
+						p.PushClip(painter.Rect{X: x0, W: x1 - x0, H: h})
+						v.drawText(p, col*cw, 0, text, fg)
+						p.PopClip()
+					}
+					ink(col*cw, (col+1)*cw, th.Surface)
+					left, right := th.OnSurface, th.OnSurface
+					if col > span[0] {
+						left = th.Surface
+					}
+					if col < span[1] {
+						right = th.Surface
+					}
+					ink(col*cw-m, col*cw, left)
+					ink((col+1)*cw, (col+1)*cw+m, right)
+					v.drawFocusRing(p, th, v.Bounds())
+					if string(got) != string(want) {
+						t.Errorf("%T %q col %d, selection %v: not inked once", f, text, col, span)
+					}
+				}
+			}
+		}
+	}
+}
+
 // Every background of a row is painted before its glyphs: a coloured cell to
 // the right does not erase the lean of the W.
 func TestTerminalNeighbourBackgroundKeepsTheInk(t *testing.T) {

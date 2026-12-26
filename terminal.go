@@ -438,13 +438,13 @@ func (t *Terminal) Draw(p painter.Painter, theme *Theme) {
 	if canClip {
 		margin = t.glyphMargin()
 	}
-	// A glyph never leaves its cell's row, nor goes further than m to either
-	// side of its cell, nor past the widget: the damage of one cell is then
+	// A glyph never leaves its cell's row, nor the columns x0 to x1 (at most
+	// the margin past its cell), nor the widget: the damage of one cell is then
 	// bounded whatever the font's metrics say. The cell itself is never cut.
-	glyph := func(x, y, m int, ru rune, fg RGBA) {
+	glyph := func(x, y, x0, x1 int, ru rune, fg RGBA) {
 		if canClip {
-			x0 := max(x-m, r.X)
-			x1 := min(x+t.cellW+m, max(r.X+r.W, x+t.cellW))
+			x0 = max(x0, r.X)
+			x1 = min(x1, max(r.X+r.W, x+t.cellW))
 			clr.PushClip(painter.Rect{X: x0, Y: y, W: x1 - x0, H: t.cellH})
 		}
 		t.drawText(p, x, y, runeText(ru), fg)
@@ -488,15 +488,28 @@ func (t *Terminal) Draw(p painter.Painter, theme *Theme) {
 			if c.Rune != 0 && c.Rune != ' ' && c.Attr&vt.Conceal == 0 {
 				m := margin
 				// The selection and the block cursor ink the glyph for their
-				// own ground. Outside the cell that colour may not show, so
-				// the ink that leans out keeps the cell's own.
+				// own ground. On another ground that colour may not show, so
+				// the ink that leans there keeps the cell's own. Each pixel is
+				// inked once: a second pass would fringe the antialiasing.
 				if m > 0 {
 					if own, _ := t.cellColors(c, fg0, bg0); own != fg {
-						glyph(x, y, m, c.Rune, own)
+						left, right := own, own
+						if col > 0 {
+							if _, g := shown(line[col-1], row, col-1); g == bg {
+								left = fg
+							}
+						}
+						if col+1 < len(line) {
+							if _, g := shown(line[col+1], row, col+1); g == bg {
+								right = fg
+							}
+						}
+						glyph(x, y, x-m, x, c.Rune, left)
+						glyph(x, y, x+t.cellW, x+t.cellW+m, c.Rune, right)
 						m = 0
 					}
 				}
-				glyph(x, y, m, c.Rune, fg)
+				glyph(x, y, x-m, x+t.cellW+m, c.Rune, fg)
 			}
 			if c.Attr&vt.Underline != 0 {
 				fillRect(p, x, y+t.cellH-1, t.cellW, 1, fg)
