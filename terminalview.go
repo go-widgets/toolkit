@@ -83,6 +83,7 @@ type TerminalView struct {
 	// Exposed read-only via CellWidth / CellHeight for hosts that map
 	// pixel coordinates back to cells.
 	cellW, cellH int
+	fitted       fontStamp // the font the cell was resolved from
 
 	// bounded records that SetBounds has run at least once, so a later
 	// SetCellSize can recompute the resolved size immediately while Draw
@@ -315,6 +316,7 @@ func (t *TerminalView) ScrollUp(n int) {
 func (t *TerminalView) SetBounds(r Rect) {
 	t.Base.SetBounds(r)
 	t.bounded = true
+	t.fitted = stampFont(t.EffectiveFont())
 	cw, ch := t.resolveCellW(), t.resolveCellH()
 	if cw != t.cellW || ch != t.cellH {
 		t.MarkDirty() // the grid re-tiles
@@ -343,6 +345,7 @@ func (t *TerminalView) SetCellSize(w, h int) {
 // Before the first SetBounds nothing is reported: that layout resolves the cell.
 func (t *TerminalView) SetFont(f Font) *Base {
 	t.Base.SetFont(f)
+	t.fitted = stampFont(t.EffectiveFont())
 	if t.bounded {
 		t.cellW, t.cellH = t.resolveCellW(), t.resolveCellH()
 		t.MarkDirty()
@@ -432,7 +435,15 @@ func (t *TerminalView) CellHeight() int { return t.cellH }
 // pixels already hold that exact colour — while non-default cells still
 // get their own span so the final image is unchanged. Draw is a no-op
 // until SetBounds has established a positive cell size.
+//
+// A font changed without [TerminalView.SetFont] (the Font field assigned, or the
+// global font replaced) is taken up here: the cell is resolved again and the
+// whole view reported for the next frame.
 func (t *TerminalView) Draw(p painter.Painter, theme *Theme) {
+	if t.bounded && stampFont(t.EffectiveFont()) != t.fitted {
+		t.SetBounds(t.Bounds())
+		t.MarkDirty()
+	}
 	r := t.Bounds()
 	if t.cellW <= 0 || t.cellH <= 0 {
 		return

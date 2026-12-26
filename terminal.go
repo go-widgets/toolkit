@@ -67,6 +67,7 @@ type Terminal struct {
 	selA, selB vt.Pos
 	cellW      int
 	cellH      int
+	fitted     fontStamp // the font the cell was resolved from
 
 	// writing is set while Write moves the scroll offset itself: that move keeps
 	// the view on the lines it shows, so Write reports the cells that changed
@@ -298,6 +299,7 @@ func (t *Terminal) refit() {
 
 func (t *Terminal) fit() {
 	r := t.Bounds()
+	t.fitted = stampFont(t.EffectiveFont())
 	t.cellW, t.cellH = t.pinW, t.pinH
 	if t.cellW <= 0 {
 		t.cellW = gridCellAdvance(t.EffectiveFont())
@@ -420,7 +422,15 @@ func (t *Terminal) glyphMargin() int {
 // Draw paints the visible lines (scrolled back by ScrollOffset), the
 // selection, the cursor (when shown and following the output) and the
 // focus ring.
+//
+// A font changed without [Terminal.SetFont] (the Font field assigned, or the
+// global font replaced) is taken up here: the grid is refitted, OnResize told,
+// and the whole widget reported for the next frame.
 func (t *Terminal) Draw(p painter.Painter, theme *Theme) {
+	if t.bounded && stampFont(t.EffectiveFont()) != t.fitted {
+		t.refit()
+		t.MarkDirty()
+	}
 	r := t.Bounds()
 	fg0, bg0 := theme.OnSurface, theme.Surface
 	fillRect(p, r.X, r.Y, r.W, r.H, bg0)
