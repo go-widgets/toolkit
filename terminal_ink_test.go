@@ -123,6 +123,35 @@ func TestTerminalSelectedInkIsPaintedOnce(t *testing.T) {
 	}
 }
 
+// runFont counts the runs it is asked to draw.
+type runFont struct {
+	Font
+	runs *int
+}
+
+func (f runFont) Draw(p painter.Painter, x, y int, s string, ink RGBA) {
+	*f.runs++
+	f.Font.Draw(p, x, y, s, ink)
+}
+
+// A selected run costs one more call at each of its two ends, not two more in
+// every cell: a font that allocates per call must not do so per selected cell.
+func TestTerminalSelectedRunInksItsInteriorOnce(t *testing.T) {
+	runs := 0
+	v, w, h := inkTerm(runFont{italic(t, newTTFace(t, testFontTTF, 32)), &runs})
+	v.Write([]byte("\x1b[?25lWWW"))
+	count := func() int {
+		runs = 0
+		v.Draw(painter.NewPixelPainter(make([]byte, w*h*4), w, h), DefaultLight())
+		return runs
+	}
+	plain := count()
+	v.selA, v.selB, v.hasSel = tpos(0, 0), tpos(0, 2), true
+	if got := count(); got != plain+2 {
+		t.Errorf("%d text calls with the row selected, want %d", got, plain+2)
+	}
+}
+
 // Every background of a row is painted before its glyphs: a coloured cell to
 // the right does not erase the lean of the W.
 func TestTerminalNeighbourBackgroundKeepsTheInk(t *testing.T) {

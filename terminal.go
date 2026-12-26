@@ -487,10 +487,13 @@ func (t *Terminal) Draw(p painter.Painter, theme *Theme) {
 			}
 			if c.Rune != 0 && c.Rune != ' ' && c.Attr&vt.Conceal == 0 {
 				m := margin
+				x0, x1 := x-m, x+t.cellW+m
 				// The selection and the block cursor ink the glyph for their
 				// own ground. On another ground that colour may not show, so
-				// the ink that leans there keeps the cell's own. Each pixel is
-				// inked once: a second pass would fringe the antialiasing.
+				// the ink that leans there keeps the cell's own, in a call of
+				// its own: inside a selected run one call still does it. Each
+				// pixel is inked once: a second pass would fringe the
+				// antialiasing.
 				if m > 0 {
 					if own, _ := t.cellColors(c, fg0, bg0); own != fg {
 						left, right := own, own
@@ -504,12 +507,17 @@ func (t *Terminal) Draw(p painter.Painter, theme *Theme) {
 								right = fg
 							}
 						}
-						glyph(x, y, x-m, x, c.Rune, left)
-						glyph(x, y, x+t.cellW, x+t.cellW+m, c.Rune, right)
-						m = 0
+						if left != fg {
+							glyph(x, y, x0, x, c.Rune, left)
+							x0 = x
+						}
+						if right != fg {
+							glyph(x, y, x+t.cellW, x1, c.Rune, right)
+							x1 = x + t.cellW
+						}
 					}
 				}
-				glyph(x, y, x-m, x+t.cellW+m, c.Rune, fg)
+				glyph(x, y, x0, x1, c.Rune, fg)
 			}
 			if c.Attr&vt.Underline != 0 {
 				fillRect(p, x, y+t.cellH-1, t.cellW, 1, fg)
