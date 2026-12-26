@@ -410,6 +410,13 @@ func runeText(r rune) string {
 	return string(r)
 }
 
+// glyphMargin is [TerminalView]'s for this terminal's font: how far past its
+// cell, on the left and on the right, a glyph may paint.
+func (t *Terminal) glyphMargin() int {
+	m, _ := inkOverhang(t.EffectiveFont())
+	return max(0, m)
+}
+
 // Draw paints the visible lines (scrolled back by ScrollOffset), the
 // selection, the cursor (when shown and following the output) and the
 // focus ring.
@@ -427,31 +434,90 @@ func (t *Terminal) Draw(p painter.Painter, theme *Theme) {
 	cx, cy, vis := s.Cursor()
 	vis = vis && t.ScrollOffset().Get() == 0
 	clr, canClip := p.(painter.Clipper)
+	margin := 0
+	if canClip {
+		margin = t.glyphMargin()
+	}
+	// A glyph never leaves its cell's row, nor the columns x0 to x1 (at most
+	// the margin past its cell), nor the widget: the damage of one cell is then
+	// bounded whatever the font's metrics say. The cell itself is never cut.
+	glyph := func(x, y, x0, x1 int, ru rune, fg RGBA) {
+		if canClip {
+			x0 = max(x0, r.X)
+			x1 = min(x1, max(r.X+r.W, x+t.cellW))
+			clr.PushClip(painter.Rect{X: x0, Y: y, W: x1 - x0, H: t.cellH})
+		}
+		t.drawText(p, x, y, runeText(ru), fg)
+		if canClip {
+			clr.PopClip()
+		}
+	}
+	// shown is what a cell paints with, under the selection and the cursor.
+	shown := func(c vt.Cell, row, col int) (fg, bg RGBA) {
+		fg, bg = t.cellColors(c, fg0, bg0)
+		if t.selected(vt.Pos{Line: first + row, Col: col}) {
+			fg, bg = bg0, theme.Accent
+		}
+		if vis && col == cx && row == cy {
+			fg, bg = bg, fg
+		}
+		return fg, bg
+	}
 	for row := 0; row < rows; row++ {
 		line := s.Line(first + row)
-		for col := 0; col < len(line) && col < cols; col++ {
-			c := line[col]
-			fg, bg := t.cellColors(c, fg0, bg0)
-			if t.selected(vt.Pos{Line: first + row, Col: col}) {
-				fg, bg = bg0, theme.Accent
+		if len(line) > cols {
+			line = line[:cols]
+		}
+		y := r.Y + pad + row*t.cellH
+		// Where ink leans out of its cell, every background of the row comes
+		// first, so that a cell's background does not cover what its neighbour
+		// leans into it. Ink that stays in its cell needs no second pass.
+		if margin > 0 {
+			for col, c := range line {
+				if _, bg := shown(c, row, col); bg != bg0 {
+					fillRect(p, r.X+pad+col*t.cellW, y, t.cellW, t.cellH, bg)
+				}
 			}
-			if vis && col == cx && row == cy {
-				fg, bg = bg, fg
-			}
-			x, y := r.X+pad+col*t.cellW, r.Y+pad+row*t.cellH
-			if bg != bg0 {
+		}
+		for col, c := range line {
+			fg, bg := shown(c, row, col)
+			x := r.X + pad + col*t.cellW
+			if margin == 0 && bg != bg0 {
 				fillRect(p, x, y, t.cellW, t.cellH, bg)
 			}
 			if c.Rune != 0 && c.Rune != ' ' && c.Attr&vt.Conceal == 0 {
-				// A glyph never leaves its own cell, whatever the font's metrics
-				// say: the damage of one cell is then exact.
-				if canClip {
-					clr.PushClip(painter.Rect{X: x, Y: y, W: t.cellW, H: t.cellH})
+				m := margin
+				x0, x1 := x-m, x+t.cellW+m
+				// The selection and the block cursor ink the glyph for their
+				// own ground. On another ground that colour may not show, so
+				// the ink that leans there keeps the cell's own, in a call of
+				// its own: inside a selected run one call still does it. Each
+				// pixel is inked once: a second pass would fringe the
+				// antialiasing.
+				if m > 0 {
+					if own, _ := t.cellColors(c, fg0, bg0); own != fg {
+						left, right := own, own
+						if col > 0 {
+							if _, g := shown(line[col-1], row, col-1); g == bg {
+								left = fg
+							}
+						}
+						if col+1 < len(line) {
+							if _, g := shown(line[col+1], row, col+1); g == bg {
+								right = fg
+							}
+						}
+						if left != fg {
+							glyph(x, y, x0, x, c.Rune, left)
+							x0 = x
+						}
+						if right != fg {
+							glyph(x, y, x+t.cellW, x1, c.Rune, right)
+							x1 = x + t.cellW
+						}
+					}
 				}
-				t.drawText(p, x, y, runeText(c.Rune), fg)
-				if canClip {
-					clr.PopClip()
-				}
+				glyph(x, y, x0, x1, c.Rune, fg)
 			}
 			if c.Attr&vt.Underline != 0 {
 				fillRect(p, x, y+t.cellH-1, t.cellW, 1, fg)

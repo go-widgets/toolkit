@@ -582,9 +582,11 @@ calling `Scene.Invalidate`:
   scrollbar strip when it grows); a scroll, eviction or resize damages the whole
   view. `Terminal`: a write damages one band per changed row (first to last
   changed cell, cursor cells included), a scroll or resize the whole view, a
-  selection change the cells whose highlight flipped; each glyph is clipped to
-  its cell, so a wide or proportional glyph cannot leave
-  the cell that is damaged. A host that writes to
+  selection change the cells whose highlight flipped; ink reaching past a cell
+  (an italic lean, the hook of a `j`) is drawn into its neighbours, up to the
+  margin `TerminalView` allows (none for the bitmap font) and inside its row, and
+  each band is widened by that margin, so no glyph leaves the area that is
+  damaged. A host that writes to
   `Screen()` directly or changes `Palette` calls `MarkDirty()` itself.
   `Spreadsheet`: `SetCell` damages the visible cells whose value changed
   (dependents included; the whole sheet past 8), a selection move the old and
