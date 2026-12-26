@@ -83,16 +83,70 @@ func TestTerminalNeighbourBackgroundKeepsTheInk(t *testing.T) {
 	buf := make([]byte, w*h*4)
 	th := DefaultLight()
 	v.Draw(painter.NewPixelPainter(buf, w, h), th)
-	ink := 0
+	ink, red := 0, 0
 	for x := 2 * v.CellWidth(); x < w; x++ {
 		for y := range h {
 			if i := (y*w + x) * 4; buf[i] != 255 || buf[i+1] != 0 || buf[i+2] != 0 {
 				ink++
+			} else {
+				red++
 			}
 		}
 	}
+	if red == 0 {
+		t.Error("the coloured cell lost its background")
+	}
 	if ink == 0 {
 		t.Error("the coloured cell to the right erased the lean of the W")
+	}
+}
+
+// fillCounter counts the fills a Draw asks for, on a painter that can clip.
+type fillCounter struct {
+	*painter.PixelPainter
+	fills int
+}
+
+func (f *fillCounter) FillRect(r painter.Rect, c painter.RGBA) {
+	f.fills++
+	f.PixelPainter.FillRect(r, c)
+}
+
+// A background is filled once per cell that has its own, whether or not the
+// rows take two passes, and a cell on the default ground is not filled.
+func TestTerminalFillsEachBackgroundOnce(t *testing.T) {
+	for _, f := range []Font{NewBitmapFont(1), italic(t, newTTFace(t, testFontTTF, 32))} {
+		v, w, h := inkTerm(f)
+		count := func() int {
+			p := &fillCounter{PixelPainter: painter.NewPixelPainter(make([]byte, w*h*4), w, h)}
+			v.Draw(p, DefaultLight())
+			return p.fills
+		}
+		v.Write([]byte("\x1b[?25laaa"))
+		plain := count()
+		v.Write([]byte("\r\x1b[48;2;255;0;0ma"))
+		if got := count(); got != plain+1 {
+			t.Errorf("%T: %d fills for one coloured cell, want %d", f, got, plain+1)
+		}
+	}
+}
+
+// A line kept from a wider screen is drawn up to the last column only.
+func TestTerminalDrawStopsAtTheLastColumn(t *testing.T) {
+	v := NewTerminal(3, 1, 10)
+	v.SetPadding(0)
+	v.SetCellSize(8, 12)
+	v.SetBounds(Rect{W: 64, H: 12})
+	v.Write([]byte("\x1b[?25l\x1b[48;2;255;0;0m        \r\n"))
+	v.SetBounds(Rect{W: 24, H: 12})
+	v.ScrollOffset().Set(1)
+	buf := make([]byte, 64*12*4)
+	v.Draw(painter.NewPixelPainter(buf, 64, 12), DefaultLight())
+	if i := 4 * 4; buf[i] != 255 || buf[i+1] != 0 {
+		t.Fatal("the scrolled line was not drawn")
+	}
+	if i := 40 * 4; buf[i] == 255 && buf[i+1] == 0 {
+		t.Error("a cell past the last column was drawn")
 	}
 }
 
