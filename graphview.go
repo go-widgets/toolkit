@@ -270,7 +270,10 @@ func (g *GraphView) layout() {
 	g.zoomPct()
 	// A change of node size (NodeWidth set late, the metric scale changed, or a
 	// taller font under badges) lays out again; an edge update never does.
-	if g.layoutValid && g.laidNodeW == nw && g.laidNodeH == g.nodeH() {
+	if g.laidNodeH != g.nodeH() {
+		g.layoutValid = false
+	}
+	if g.layoutValid && g.laidNodeW == nw {
 		return
 	}
 	r := g.Bounds()
