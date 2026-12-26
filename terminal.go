@@ -44,8 +44,10 @@ type Terminal struct {
 	// OnInput receives the bytes the user typed (keys, pastes).
 	OnInput func(s string)
 
-	// OnResize is told the grid's new size when SetBounds changes it, so
-	// the host can tell the program (a pty's TIOCSWINSZ, or nothing).
+	// OnResize is told the grid's new size when it changes, so the host can
+	// tell the program (a pty's TIOCSWINSZ, or nothing). It fires from
+	// SetBounds, SetFont, SetCellSize and SetPadding, and, for a font changed
+	// some other way, from CheckFields or Draw.
 	OnResize func(cols, rows int)
 
 	// pinW / pinH, when positive, pin an explicit per-cell pixel size that
@@ -67,6 +69,7 @@ type Terminal struct {
 	selA, selB vt.Pos
 	cellW      int
 	cellH      int
+	fitted     fontStamp // the font the cell was resolved from
 
 	// writing is set while Write moves the scroll offset itself: that move keeps
 	// the view on the lines it shows, so Write reports the cells that changed
@@ -298,6 +301,7 @@ func (t *Terminal) refit() {
 
 func (t *Terminal) fit() {
 	r := t.Bounds()
+	t.fitted = stampFont(t.EffectiveFont())
 	t.cellW, t.cellH = t.pinW, t.pinH
 	if t.cellW <= 0 {
 		t.cellW = gridCellAdvance(t.EffectiveFont())
@@ -417,10 +421,29 @@ func (t *Terminal) glyphMargin() int {
 	return max(0, m)
 }
 
+// CheckFields implements [FieldChecker]: a font changed without
+// [Terminal.SetFont] (the Font field assigned, or the global font replaced)
+// refits the grid, tells OnResize and reports the whole widget, before the
+// scene paints.
+func (t *Terminal) CheckFields() {
+	if t.bounded && stampFont(t.EffectiveFont()) != t.fitted {
+		t.refit()
+		t.MarkDirty()
+	}
+}
+
 // Draw paints the visible lines (scrolled back by ScrollOffset), the
 // selection, the cursor (when shown and following the output) and the
 // focus ring.
+//
+// A font changed without [Terminal.SetFont] is taken up by
+// [Terminal.CheckFields] in a scene, and here for a host that calls Draw
+// itself: the grid is refitted, OnResize told, and the whole widget reported.
 func (t *Terminal) Draw(p painter.Painter, theme *Theme) {
+	if t.bounded && stampFont(t.EffectiveFont()) != t.fitted {
+		t.refit()
+		t.MarkDirty()
+	}
 	r := t.Bounds()
 	fg0, bg0 := theme.OnSurface, theme.Surface
 	fillRect(p, r.X, r.Y, r.W, r.H, bg0)
