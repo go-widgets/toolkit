@@ -148,7 +148,7 @@ type GraphView struct {
 	// Vertical scrolling: when the clusters need more height than the widget
 	// has, scrollY (px, >= 0) is how far the content is moved up, contentH its
 	// full height and viewH the height it shows in (the bounds minus the legend).
-	laidNodeW                int  // the node width the layout was computed for
+	laidNodeW, laidNodeH     int  // the node size the layout was computed for
 	badged                   bool // some node has a badge: all are one chip row taller
 	scrollY, contentH, viewH int
 	hasBar                   bool
@@ -268,9 +268,9 @@ func (g *GraphView) layout() {
 	nw := g.nodeW()
 	g.pullPan()
 	g.zoomPct()
-	// A change of node width (NodeWidth set late, or the metric scale changed)
-	// lays out again; an edge update never does.
-	if g.layoutValid && g.laidNodeW == nw {
+	// A change of node size (NodeWidth set late, the metric scale changed, or a
+	// taller font under badges) lays out again; an edge update never does.
+	if g.layoutValid && g.laidNodeW == nw && g.laidNodeH == g.nodeH() {
 		return
 	}
 	r := g.Bounds()
@@ -285,6 +285,7 @@ func (g *GraphView) layout() {
 	for _, n := range nodes {
 		g.badged = g.badged || len(n.Badges) > 0
 	}
+	g.laidNodeH = g.nodeH()
 	g.contentH, g.viewH, g.hasBar = 0, 0, false
 	area := r
 	if g.ShowLegend {
