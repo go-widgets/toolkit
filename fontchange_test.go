@@ -70,6 +70,21 @@ func TestTerminalViewFontChangeRefitsAtDraw(t *testing.T) {
 	}
 }
 
+// A font held by pointer is told apart by identity: another face with the same
+// cell metrics still draws other glyphs, so the whole grid is damaged.
+func TestTerminalSameMetricsFontIsAChange(t *testing.T) {
+	v := NewTerminal(3, 1, 0)
+	v.Font = NewBitmapFont(2)
+	v.SetBounds(Rect{W: 400, H: 300})
+	sink := &recSink{}
+	v.SetDamageSink(sink)
+	v.Font = NewBitmapFont(2)
+	drawOnce(v)
+	if len(sink.got) == 0 {
+		t.Fatal("no damage for another face of the same size")
+	}
+}
+
 // valueFont is a Font used by value and not comparable: comparing it with ==
 // would panic.
 type valueFont struct {
