@@ -85,6 +85,34 @@ func TestTerminalSameMetricsFontIsAChange(t *testing.T) {
 	}
 }
 
+// CheckFields, which a scene calls every frame, reports nothing until the font
+// changes, then refits and reports the whole widget.
+func TestCheckFieldsTakesUpAFontChangeOnce(t *testing.T) {
+	term, view := NewTerminal(3, 1, 0), NewTerminalView(3, 1)
+	for name, w := range map[string]interface {
+		Widget
+		DamageReporter
+		FieldChecker
+		SetBounds(Rect)
+		CellWidth() int
+	}{"terminal": term, "view": view} {
+		w.SetBounds(Rect{W: 400, H: 300})
+		cw := w.CellWidth()
+		sink := &recSink{}
+		w.SetDamageSink(sink)
+		w.CheckFields()
+		if len(sink.got) != 0 {
+			t.Fatalf("%s: an unchanged font reported %v", name, sink.got)
+		}
+		term.Font, view.Font = NewBitmapFont(3), NewBitmapFont(3)
+		w.CheckFields()
+		if w.CellWidth() != 3*cw || len(sink.got) == 0 {
+			t.Fatalf("%s: cell width %d, damage %v", name, w.CellWidth(), sink.got)
+		}
+		term.Font, view.Font = nil, nil
+	}
+}
+
 // wideFont has the Advance and Height of the font it embeds and wider glyphs:
 // a grid takes its cell from the glyphs, so it is another cell.
 type wideFont struct {
