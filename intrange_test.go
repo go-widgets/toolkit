@@ -202,8 +202,15 @@ func TestTileBlockIsBounded(t *testing.T) {
 
 type translatingBlits struct {
 	*painter.PixelPainter
+	noSurface
 	blits int
 }
+
+// noSurface, embedded beside a PixelPainter, keeps the latter's SurfaceBounds
+// from being promoted: the back-end then does not say where its surface is.
+type noSurface struct{}
+
+func (noSurface) SurfaceBounds() {}
 
 func (c *translatingBlits) DrawImage(dst Rect, src []byte, w, h int) {
 	c.blits++

@@ -31,8 +31,8 @@ github.com/go-typeset/bidi v0.3.1 h1:fsTa0b9txt2SkH7M55EZ06+q3N9C4O0Oerf+SPLLGFs
 github.com/go-typeset/bidi v0.3.1/go.mod h1:ct3cmYT8Qt1FGJQ+2QaakrUxqaP4ZysgdQQg2ym5+Xo=
 github.com/go-widgets/mvvm v0.16.0 h1:JhhqmURdc9EyPQTK6a2oxSJYIi/qG0kyrf6GjpqQuu0=
 github.com/go-widgets/mvvm v0.16.0/go.mod h1:5Cr2ZbPh6bM/rbs/nQ8VUHYlOpBRLxwybqII7nqgZ3c=
-github.com/go-widgets/painter v0.23.0 h1:wMjOOpAicHEXjeeFKL4NMX0VIZvoiRDFGI/E2dAivo0=
-github.com/go-widgets/painter v0.23.0/go.mod h1:B1d8yNdbSrkAEE/x0L9HBxrpAfwYzxqEECSu43ziFaU=
+github.com/go-widgets/painter v0.25.0 h1:QML0cDjWZkLGtevk4zceOixbf0NHiF27FzGJGEYRGtY=
+github.com/go-widgets/painter v0.25.0/go.mod h1:B1d8yNdbSrkAEE/x0L9HBxrpAfwYzxqEECSu43ziFaU=
 github.com/go-widgets/textinput v0.1.0 h1:ifx1RjbPIWtlokoBLV1ZwlH+0CeixoMbswlqhNvYNmw=
 github.com/go-widgets/textinput v0.1.0/go.mod h1:Y/k3PDtUEMQ/4psCVKdmUStNWa/EsVAMcCKG2lEtQ5c=
 github.com/go-widgets/vcs v0.1.0 h1:1pZQygSsKBWZepAgsTdqh1bwHBjPwaLM4p7bAAONGnk=

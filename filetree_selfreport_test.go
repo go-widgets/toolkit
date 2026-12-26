@@ -48,8 +48,8 @@ func TestFileTreeSelectionSelfReport(t *testing.T) {
 	d := fileTreeDriver{f}
 	quiet := scenetest.SelfReportOracle(t, f, 200, 160, nil, []func(){
 		func() { f.Selected().Set("b") },
-		d.click(4),  // the folder d opens
-		d.click(30), // a row under it
+		d.click(4),  // the folder d, open from the start, closes
+		d.click(30), // the row under it
 		d.key("ArrowDown"),
 		d.key("End"),
 		d.key("Home"),
@@ -69,11 +69,11 @@ func TestFileTreeStateSelfReport(t *testing.T) {
 	d := fileTreeDriver{f}
 	scenetest.SelfReportOracle(t, f, 200, 160, nil, []func(){
 		d.key("Home"),
-		d.key("Enter"), // d opens
-		d.key("Enter"), // d closes
+		d.key("Enter"), // d, open from the start, closes
+		d.key("Enter"), // d opens again
 		d.key("ArrowRight"),
 		d.key("ArrowLeft"),
-		d.char("*"), // every folder at this level opens
+		d.char("*"), // every folder at this level is opened
 		d.key("Delete"),
 		d.key("Escape"),
 		func() { f.AskDelete("a") },

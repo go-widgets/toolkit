@@ -180,9 +180,9 @@ func (w *Wallpaper) paintTile(p painter.Painter, r Rect) {
 // maxRuns is the most gradient rows, or tile blits, one Draw asks for.
 // maxRunPixels, or nine surfaces if that is more, is the most pixels those calls
 // can paint together; a call is charged what of it fits the surface. They only
-// matter on a back-end that translates and reports no clip, which nothing else
-// bounds: rows or tiles that cover a surface come to at most three times its
-// width by three times its height. Both count from the first row or tile of the
+// matter on a back-end that translates and reports neither a clip nor where its
+// surface is, which nothing else bounds: rows or tiles that cover a surface come
+// to at most three times its width by three times its height. Both count from the first row or tile of the
 // part wallpaperSpans returns. Variables so that a test can reach them.
 var (
 	maxRuns      = 1 << 24
@@ -199,8 +199,10 @@ func wallpaperRuns(p painter.Painter, w, h int) int {
 }
 
 // wallpaperSpans is the part of r that can show: inside the clip in force when
-// p reports one, and inside the surface when p does not translate. It does not
-// cut at maxWalk, which would leave the far rows of a large wallpaper blank.
+// p reports one, and inside the surface when p says where that is (see
+// painter.SurfaceBounder) or does not translate. It does not cut at maxWalk,
+// which would leave the far rows of a large wallpaper blank. All four are zero
+// when nothing shows.
 func wallpaperSpans(p painter.Painter, r Rect) (xlo, xhi, ylo, yhi int) {
 	clip := r
 	if cb, ok := p.(painter.ClipBounder); ok {
@@ -208,7 +210,20 @@ func wallpaperSpans(p painter.Painter, r Rect) (xlo, xhi, ylo, yhi int) {
 			clip = c
 		}
 	}
-	return shownSpans(p, r, clip)
+	xlo, xhi, ylo, yhi = shownSpans(p, r, clip)
+	sb, ok := p.(painter.SurfaceBounder)
+	if !ok {
+		return xlo, xhi, ylo, yhi
+	}
+	// A translating painter with no clip in force reports none: without the
+	// surface, the calls Draw may make would be counted from the start of r.
+	sxlo, sxhi, sylo, syhi := shownSpans(p, r, sb.SurfaceBounds())
+	xlo, xhi = max(xlo, sxlo), min(xhi, sxhi)
+	ylo, yhi = max(ylo, sylo), min(yhi, syhi)
+	if xhi <= xlo || yhi <= ylo {
+		return 0, 0, 0, 0
+	}
+	return xlo, xhi, ylo, yhi
 }
 
 // A tile smaller than tileBlockSide on a side is repeated up to it, so that a

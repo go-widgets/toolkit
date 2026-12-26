@@ -22,7 +22,7 @@ require (
 	github.com/go-simd/floats v0.44.1 // indirect
 	github.com/go-typeset/bidi v0.3.1 // indirect
 	github.com/go-widgets/mvvm v0.16.0 // indirect
-	github.com/go-widgets/painter v0.23.0 // indirect
+	github.com/go-widgets/painter v0.25.0 // indirect
 	github.com/go-widgets/textinput v0.1.0 // indirect
 	github.com/go-widgets/vcs v0.1.0 // indirect
 	golang.org/x/sys v0.50.0 // indirect
