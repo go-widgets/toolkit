@@ -461,6 +461,12 @@ func (t *Terminal) Draw(p painter.Painter, theme *Theme) {
 	if canClip {
 		margin = t.glyphMargin()
 	}
+	// A cell can be larger than the box, the grid being at least 1 x 1: then the
+	// whole of what follows is cut at the widget's edge, where its damage stops.
+	if canClip && (t.cellW > r.W || t.cellH > r.H) {
+		clr.PushClip(painter.Rect{X: r.X, Y: r.Y, W: r.W, H: r.H})
+		defer clr.PopClip()
+	}
 	// A glyph never leaves its cell's row, nor the columns x0 to x1 (at most
 	// the margin past its cell), nor the widget: the damage of one cell is then
 	// bounded whatever the font's metrics say. The cell itself is never cut.
