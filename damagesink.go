@@ -9,7 +9,10 @@ import "reflect"
 // DamageSink receives the damage a widget reports about itself. r is in the
 // widget's own Bounds() coordinates: its origin is the top-left corner of the
 // widget's Bounds, so Rect{X: 0, Y: 0, W: 8, H: 8} is the widget's top-left 8x8
-// block wherever the widget sits. The zero Rect means "the whole widget".
+// block wherever the widget sits. The zero Rect means "the whole widget". A
+// widget that implements [PaintBounder] may also report rectangles outside its
+// Bounds and within its PaintBounds, in the same coordinates (negative ones are
+// left of or above the widget); a report is otherwise clipped to the Bounds.
 //
 // A sink only RECORDS: nothing is painted when Damage is called. The host
 // repaints what was reported at its next frame (the same deferred model as
@@ -20,6 +23,19 @@ import "reflect"
 // from the UI thread (the one that lays out, draws and renders), never from a
 // timer or worker goroutine; post the change to the UI thread first.
 type DamageSink interface{ Damage(r Rect) }
+
+// PaintBounder is implemented by widgets that may paint outside their Bounds,
+// such as a [FileTree] whose context menu opens past its edge. PaintBounds is
+// the rectangle the widget may paint in, in the same coordinates as Bounds(). A
+// scene host reads it on every frame, so it must not allocate, and repaints both
+// what the widget painted last frame and what it may paint now.
+//
+// The Bounds are always part of what is repainted: an empty PaintBounds means
+// nothing beyond them, and one that does not contain them adds to them. The
+// scene clamps coordinates to +-2^29. Ancestors that translate or clip the
+// widget still do, and PaintBounds does not enlarge what counts as opaque. It
+// affects damage only, not where the host delivers clicks.
+type PaintBounder interface{ PaintBounds() Rect }
 
 // DamageReporter is implemented by widgets that report their own damage. The
 // host calls SetDamageSink(sink) when the widget enters its scene and

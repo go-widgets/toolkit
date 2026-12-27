@@ -31,6 +31,17 @@ func (f *FileTree) markIfChanged(before fileTreeView) {
 	}
 }
 
+// PaintBounds implements [PaintBounder]: the tree's Bounds, with the open
+// context menu and its submenus, which may extend past them.
+func (f *FileTree) PaintBounds() Rect {
+	r := f.Bounds()
+	if !f.menu.Open().Get() {
+		return r
+	}
+	f.menu.Menu.SetBounds(f.menu.MenuBounds())
+	return boundingRect(r, f.menu.Menu.extent())
+}
+
 // SetFocused records focus and, when it changed, reports the widget damaged (the
 // focus ring).
 func (f *FileTree) SetFocused(focused bool) {

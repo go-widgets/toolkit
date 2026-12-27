@@ -456,10 +456,18 @@ calling `Scene.Invalidate`:
   `virtual.VirtualList` or `virtual.VirtualGrid` is cut at the rectangle it is
   given. A renderer that drew into neighbouring rows no longer can; a painter
   without clipping does not enforce it.
+- **`toolkit.PaintBounder`**: a widget that paints outside its `Bounds()`, such
+  as a popup, implements `PaintBounds() Rect` (same coordinates) to say how far.
+  The scene clips that widget's reports to it instead of `Bounds()`, and repaints
+  where it painted last frame once it shrinks. Containers that translate or clip
+  their children still do, it does not make the widget opaque there, and it does
+  not change where clicks go.
 - **`FileTree`** reports its rows, selection, focus ring, footer, drop outline
-  and context menu (the menu only inside the tree's bounds:
-  [#733](https://github.com/go-widgets/toolkit/issues/733)); **`ColumnBrowser`**
-  reports the columns and preview a pick or `SetRoot` adds or drops.
+  and context menu, including the part of the menu and its submenus outside the
+  tree's bounds. A composite that keeps a `FileTree` private and forwards its
+  reports must implement `PaintBounds` itself, or that part is still clipped to
+  the composite's bounds. **`ColumnBrowser`** reports the columns and preview a
+  pick or `SetRoot` adds or drops.
 - **`scene/scenetest.SelfReportOracle`**: a test helper that replays a script of
   model changes without ever calling `Invalidate` and fails when the
   incrementally repainted framebuffer differs from a full `Draw`.

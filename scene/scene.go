@@ -108,7 +108,10 @@ type Node struct {
 	// lastRect is W's bounds as of the most recent completed Render — the
 	// "old" rectangle an Invalidate unions with the current bounds.
 	lastRect Rect
-	// subtree is the bounding box of rect and every descendant's subtree; an
+	// paint and lastPaint are what W may paint, at the last sync and at the
+	// last completed Render: rect, widened by a [toolkit.PaintBounder].
+	paint, lastPaint Rect
+	// subtree is the bounding box of paint and every descendant's subtree; an
 	// empty (zero-area) subtree never intersects damage and is pruned.
 	subtree Rect
 	// dirty marks a node an Invalidate touched (the node itself and its
@@ -146,6 +149,24 @@ type Node struct {
 	// fields is W as a [toolkit.FieldChecker], resolved once in newNode; nil when
 	// W does not poll its public fields.
 	fields toolkit.FieldChecker
+	// paints is W as a [toolkit.PaintBounder], resolved once in newNode; nil
+	// when W paints within its Bounds.
+	paints toolkit.PaintBounder
+}
+
+// paintRect is what n's widget may paint when its Bounds are rect. rect is
+// always included, so an empty PaintBounds, or one that misses part of rect,
+// never leaves the widget's own pixels unpainted.
+func (n *Node) paintRect(rect Rect) Rect {
+	if n.paints != nil {
+		r := n.paints.PaintBounds()
+		// Before clamping: a negative size would read there as an overflow.
+		if isEmpty(r) {
+			return rect
+		}
+		rect = union(rect, clampReport(r))
+	}
+	return rect
 }
 
 // Damage implements [toolkit.DamageSink]: the node mirroring a widget is the
@@ -275,6 +296,7 @@ type Scene struct {
 func (s *Scene) newNode(w toolkit.Widget) *Node {
 	n := &Node{W: w, s: s, fresh: true}
 	s.index[w] = n
+	n.paints, _ = w.(toolkit.PaintBounder)
 	if r, ok := w.(toolkit.DamageReporter); ok {
 		r.SetDamageSink(n)
 		// A widget's type never changes: resolve once, poll on every sync. Only a
@@ -289,7 +311,7 @@ func (s *Scene) newNode(w toolkit.Widget) *Node {
 // and their index entries deleted. A descendant that another container has
 // already claimed in this sync is left alone.
 func (s *Scene) remove(n *Node) {
-	s.damage.Add(surface(n, n.lastRect))
+	s.damage.Add(surface(n, n.lastPaint))
 	for _, c := range n.children {
 		if c.parent == n {
 			s.remove(c)
@@ -344,13 +366,13 @@ func (s *Scene) flushReports() {
 		// A node removed since it reported needs no check: remove cleared its
 		// full and pending state, so it contributes an empty rectangle.
 		if n.full {
-			s.damage.Add(surface(n, n.lastRect))
-			s.damage.Add(surface(n, n.rect))
+			s.damage.Add(surface(n, n.lastPaint))
+			s.damage.Add(surface(n, n.paint))
 		} else {
 			p := n.pending
 			p.X += n.rect.X
 			p.Y += n.rect.Y
-			s.damage.Add(surface(n, rectIntersect(p, n.rect)))
+			s.damage.Add(surface(n, rectIntersect(p, n.paint)))
 		}
 		n.full, n.pending = false, Rect{}
 	}
@@ -375,8 +397,9 @@ func New(root toolkit.Widget) *Scene {
 func (s *Scene) Root() *Node { return s.root }
 
 // Invalidate marks the node mirroring w dirty and records damage covering both
-// where w was last drawn (its lastRect) and where it is now (its current
-// Bounds), so a move or resize repaints the vacated area as well as the new one.
+// where w was last drawn and where it is now (its current Bounds, or its
+// PaintBounds for a [toolkit.PaintBounder]), so a move or resize repaints the
+// vacated area as well as the new one.
 // The dirty flag propagates up w's ancestor chain. Invalidating a widget that
 // is not in the scene tree is a no-op.
 func (s *Scene) Invalidate(w toolkit.Widget) {
@@ -384,8 +407,8 @@ func (s *Scene) Invalidate(w toolkit.Widget) {
 	if n == nil {
 		return // not part of this scene
 	}
-	s.damage.Add(surface(n, n.lastRect))
-	s.damage.Add(surface(n, w.Bounds()))
+	s.damage.Add(surface(n, n.lastPaint))
+	s.damage.Add(surface(n, n.paintRect(w.Bounds())))
 	for m := n; m != nil; m = m.parent {
 		m.dirty = true
 	}
@@ -532,10 +555,12 @@ func (s *Scene) syncNode(n *Node) Rect {
 		n.fields.CheckFields()
 	}
 	n.rect = n.W.Bounds()
-	if n.rect != n.lastRect && !n.fresh {
-		// Moved or resized by a layout pass: both the vacated and the new area.
-		s.damage.Add(surface(n, n.lastRect))
-		s.damage.Add(surface(n, n.rect))
+	n.paint = n.paintRect(n.rect)
+	if (n.rect != n.lastRect || n.paint != n.lastPaint) && !n.fresh {
+		// Moved or resized by a layout pass, or a popup that opened, moved or
+		// closed: both the vacated and the new area.
+		s.damage.Add(surface(n, n.lastPaint))
+		s.damage.Add(surface(n, n.paint))
 	}
 	if o, ok := n.W.(childOffsetter); ok {
 		// Scrolled (ScrollView, PullToRefresh): its children paint elsewhere, so
@@ -545,11 +570,11 @@ func (s *Scene) syncNode(n *Node) Rect {
 			if !n.fresh {
 				// Its own bounds, not just the clip: the widget may paint a
 				// scrollbar that moves with the offset.
-				s.damage.Add(surface(n, n.rect))
+				s.damage.Add(surface(n, n.paint))
 			}
 		}
 	}
-	sub := n.rect
+	sub := n.paint
 	// A widget's type is fixed, so childProvider-ness never changes across
 	// syncs: a leaf stays a leaf (children remain nil) and a container is
 	// reconciled below. reconcile handles a container that now reports zero
@@ -604,7 +629,7 @@ func (s *Scene) reconcile(n *Node, kids []toolkit.Widget) {
 			// visited before or after this one, the vacated area is damaged now,
 			// while the old ancestors still map it; the next syncNode damages the
 			// new one.
-			s.damage.Add(surface(cn, union(cn.lastRect, cn.subtree)))
+			s.damage.Add(surface(cn, union(cn.lastPaint, cn.subtree)))
 			cn.fresh = true
 		}
 		cn.parent = n
@@ -625,6 +650,7 @@ func (s *Scene) reconcile(n *Node, kids []toolkit.Widget) {
 // Invalidate knows the old position) and clears the dirty flags.
 func (s *Scene) stamp(n *Node) {
 	n.lastRect = n.rect
+	n.lastPaint = n.paint
 	n.dirty = false
 	for _, c := range n.children {
 		s.stamp(c)
