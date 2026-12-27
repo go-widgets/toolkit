@@ -95,6 +95,29 @@ func TestFileTreeMenuOutsideBoundsSelfReport(t *testing.T) {
 	}
 }
 
+// An action fired by a click two submenus down closes the whole popup, and every
+// part of it is repainted away.
+func TestFileTreeDeepSubmenuClickSelfReport(t *testing.T) {
+	fired := ""
+	f := toolkit.NewFileTree(selfReportEntries())
+	f.MenuExtra = func(string, bool) []toolkit.MenuItem {
+		deep := toolkit.NewMenu([]toolkit.MenuItem{{Label: "a deeper item", Action: func() { fired = "deep" }}})
+		sub := toolkit.NewMenu([]toolkit.MenuItem{{Label: "two", Submenu: deep}})
+		return []toolkit.MenuItem{{Label: "More", Submenu: sub}}
+	}
+	// Tall enough for the root menu, so "More" shows; too narrow for its submenus.
+	root := &inset{child: f, at: toolkit.Rect{X: 30, Y: 40, W: 150, H: 200}}
+	scenetest.SelfReportOracle(t, root, 700, 320, nil, []func(){
+		func() { f.Context(40, 4) },
+		func() { toolkit.ClickMenuRow(f, 0, toolkit.MenuRows(f)-1) },
+		func() { toolkit.ClickMenuRow(f, 1, 0) },
+		func() { toolkit.ClickMenuRow(f, 2, 0) },
+	})
+	if fired != "deep" {
+		t.Errorf("fired %q, want the item two submenus down", fired)
+	}
+}
+
 // A FileTree taken out of its container while its menu is open leaves nothing
 // behind.
 func TestFileTreeRemovedWithOpenMenu(t *testing.T) {

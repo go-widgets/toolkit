@@ -466,7 +466,13 @@ calling `Scene.Invalidate`:
   and context menu, including the part of the menu and its submenus outside the
   tree's bounds. A composite that keeps a `FileTree` private and forwards its
   reports must implement `PaintBounds` itself, or that part is still clipped to
-  the composite's bounds. **`ColumnBrowser`** reports the columns and preview a
+  the composite's bounds. **Pointer events reach submenus at any depth** (since
+  v0.461.0) when the host forwards them: `ContextMenu` and `Menu` route a click
+  or a move to whichever open menu is under it, and a click on none of them,
+  level with a row or not, fires nothing. `FileTree.HitTest` still answers for
+  the tree's bounds only, so a container that routes by it does not deliver
+  clicks outside them. **`scene.RegionSet.Area`** saturates at `math.MaxInt`.
+  **`ColumnBrowser`** reports the columns and preview a
   pick or `SetRoot` adds or drops.
 - **`scene/scenetest.SelfReportOracle`**: a test helper that replays a script of
   model changes without ever calling `Invalidate` and fails when the
