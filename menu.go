@@ -377,7 +377,8 @@ const MenuMinW = 96
 // disabled rows, wrapping at both ends); ArrowRight opens the hovered submenu;
 // Enter/Space activate the hovered row (opening its submenu, or firing its
 // Action); Escape calls OnClose. While a submenu is open, pointer events over
-// the child route into it, keys drive the child, and ArrowLeft/Escape close it.
+// the child or on any menu open below it route into it, keys drive the child,
+// and ArrowLeft/Escape close it. A click on none of the open menus does nothing.
 // A disabled Menu ignores keys.
 func (m *Menu) OnEvent(ev Event) {
 	// An open submenu gets first crack: pointer events on the child route into
@@ -389,7 +390,7 @@ func (m *Menu) OnEvent(ev Event) {
 		sub.SetBounds(cb)
 		switch ev.Kind {
 		case EventClick, EventMouseMove:
-			if cb.Contains(ev.X+r.X, ev.Y+r.Y) {
+			if cb.Contains(ev.X+r.X, ev.Y+r.Y) || sub.coversBelow(ev.X+r.X, ev.Y+r.Y) {
 				sub.OnEvent(translateEvent(ev, r, cb))
 				return
 			}
@@ -454,16 +455,31 @@ func (m *Menu) OnEvent(ev Event) {
 		// menu already fits (maxScroll == 0).
 		m.scrollBy(ev.Delta * m.rowH())
 	case EventClick:
-		m.activate(m.hitRow(ev.Y))
+		// A click outside the body does nothing, even level with a row.
+		m.activate(m.RowAt(ev.X, ev.Y))
 	}
+}
+
+// coversBelow reports whether the surface point (px, py) is on a submenu open
+// below m, at any depth. It tests each menu's own rect, never their bounding
+// box, so the space beside a shorter submenu is outside. Each level asks its
+// submenu chain before handling a pointer event itself, so the deepest menu,
+// which is drawn on top, gets it.
+func (m *Menu) coversBelow(px, py int) bool {
+	sub, cb, ok := m.openSubmenu()
+	if !ok {
+		return false
+	}
+	sub.SetBounds(cb)
+	return cb.Contains(px, py) || sub.coversBelow(px, py)
 }
 
 // hitRow resolves a widget-local Y coordinate to the index of the row a click at
 // that Y would ACT ON: the row under y when it is an enabled row (in range, not a
-// separator, carrying an Action or a Submenu), else -1. It is the single
-// row-resolution path an EventClick drives — activate(hitRow(y)) — and the exact
-// query [Menu.RowAt] answers, so an external click-router and this widget's own
-// click handling can never resolve a point to different rows. It composes
+// separator, carrying an Action or a Submenu), else -1. It is the row
+// resolution behind [Menu.RowAt], which an EventClick activates, so an external
+// click-router and this widget's own click handling can never resolve a point to
+// different rows. It composes
 // [Menu.rowAt] (which already folds in the scroll offset, [Menu.scale] and the
 // touch [Density]) with [Menu.enabledItem]; passing -1 on to activate is a no-op,
 // so routing the click through it is behaviour-preserving.
@@ -484,10 +500,8 @@ func (m *Menu) hitRow(y int) int {
 // [MenuRowH], the body top pad, separator heights, the scroll offset and the
 // scale/density factors — which drift out of sync when those change.
 //
-// It shares its row resolution with the click path through [Menu.hitRow], so the
-// answer can never diverge from what a click actually does; the x/y bounds guard
-// ([Base.localInBounds]) is the only part specific to this query, mirroring the
-// bounds check a host performs before forwarding a click. It does NOT recurse
+// The click path is activate(RowAt(x, y)), so the answer can never diverge from
+// what a click on this menu's own rows does. It does NOT recurse
 // into an open submenu (a separate overlay the host positions and routes on its
 // own); the index is always into this menu's own [Menu.Items].
 func (m *Menu) RowAt(x, y int) int {

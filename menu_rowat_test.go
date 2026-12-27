@@ -268,8 +268,8 @@ func TestMenuRowHeightOutOfRange(t *testing.T) {
 
 // TestMenuHitRowMatchesActivate is the direct control-run on the shared helper:
 // for every index, hitRow's answer is exactly the set of rows activate acts on.
-// Since OnEvent's EventClick is activate(hitRow(y)), this proves the extracted
-// helper can't diverge from the click path.
+// OnEvent's EventClick is activate(RowAt(x, y)) and RowAt answers hitRow(y)
+// inside the bounds, so this proves the helper can't diverge from the click path.
 func TestMenuHitRowMatchesActivate(t *testing.T) {
 	m, _ := buildRowAtMenu()
 	m.SetBounds(Rect{X: 0, Y: 0, W: 200, H: 200})

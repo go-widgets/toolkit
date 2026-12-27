@@ -128,14 +128,9 @@ func (c *ContextMenu) OnEvent(ev Event) {
 	}
 	c.Menu.SetBounds(mb)
 	// A click counts as "inside" when it lands on the menu body OR on an open
-	// submenu that spills beyond it -- otherwise a click on a submenu row would
-	// be mistaken for an outside-click and dismiss the whole popup.
-	inside := ev.X >= mb.X && ev.X < mb.X+mb.W && ev.Y >= mb.Y && ev.Y < mb.Y+mb.H
-	if !inside {
-		if _, cb, ok := c.Menu.openSubmenu(); ok && cb.Contains(ev.X, ev.Y) {
-			inside = true
-		}
-	}
+	// submenu, at any depth -- otherwise a click on a submenu row would be
+	// mistaken for an outside-click and dismiss the whole popup.
+	inside := mb.Contains(ev.X, ev.Y) || c.Menu.coversBelow(ev.X, ev.Y)
 	if inside {
 		c.Menu.OnEvent(Event{Kind: EventClick, X: ev.X - mb.X, Y: ev.Y - mb.Y})
 		return

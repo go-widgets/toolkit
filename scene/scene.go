@@ -269,9 +269,18 @@ func (rs *RegionSet) Bounds() Rect {
 // would double-count; the sets the scene produces (union(old,new) damage) never
 // partially overlap after coalescing in practice, so Area is the exact
 // pixels-touched count the host blits — multiply by 4 for RGBA bytes.
+//
+// Damage is not clipped to the surface, so members can be far larger than it.
+// Area saturates at [math.MaxInt] instead of wrapping; a caller that multiplies
+// the result (by 4, say) must bound it first.
 func (rs *RegionSet) Area() int {
 	a := 0
 	for _, r := range rs.rects {
+		// r.W*r.H > MaxInt-a, asked without overflowing. Add drops empty
+		// rects, so r.H is positive.
+		if r.W > (math.MaxInt-a)/r.H {
+			return math.MaxInt
+		}
 		a += r.W * r.H
 	}
 	return a
