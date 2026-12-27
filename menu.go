@@ -595,6 +595,24 @@ func (m *Menu) openSubmenu() (*Menu, Rect, bool) {
 	return sub, m.subBounds(m.openSub), true
 }
 
+// extent is the rectangle m and its open submenus paint in: m's Bounds with
+// each open submenu placed where Draw places it.
+func (m *Menu) extent() Rect {
+	r := m.Bounds()
+	if sub, cb, ok := m.openSubmenu(); ok {
+		sub.SetBounds(cb)
+		r = boundingRect(r, sub.extent())
+	}
+	return r
+}
+
+// boundingRect is the smallest rectangle containing both a and b. An empty
+// operand still counts where it is, which can only repaint more.
+func boundingRect(a, b Rect) Rect {
+	x, y := min(a.X, b.X), min(a.Y, b.Y)
+	return Rect{X: x, Y: y, W: max(a.X+a.W, b.X+b.W) - x, H: max(a.Y+a.H, b.Y+b.H) - y}
+}
+
 // subBounds places row idx's submenu to the right of the menu, aligned with the
 // row's top, sized to the child's preferred footprint. (Edge-flipping / scroll
 // on overflow is Wave 6.)
