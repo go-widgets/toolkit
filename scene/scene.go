@@ -158,15 +158,15 @@ type Node struct {
 // always included, so an empty PaintBounds, or one that misses part of rect,
 // never leaves the widget's own pixels unpainted.
 func (n *Node) paintRect(rect Rect) Rect {
-	if n.paints == nil {
-		return rect
+	if n.paints != nil {
+		r := n.paints.PaintBounds()
+		// Before clamping: a negative size would read there as an overflow.
+		if isEmpty(r) {
+			return rect
+		}
+		rect = union(rect, clampReport(r))
 	}
-	r := n.paints.PaintBounds()
-	// Before clamping: a negative size would read there as an overflow.
-	if isEmpty(r) {
-		return rect
-	}
-	return union(rect, clampReport(r))
+	return rect
 }
 
 // Damage implements [toolkit.DamageSink]: the node mirroring a widget is the
