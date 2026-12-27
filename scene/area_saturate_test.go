@@ -9,8 +9,22 @@ import (
 	"testing"
 )
 
-// Area saturates instead of wrapping: the first two cases exceed a 32-bit int
-// (run under GOARCH=386), the last two a 64-bit one.
+// A member emptied through the slice Rects returns counts for nothing, and does
+// not divide by zero.
+func TestRegionSetAreaEmptiedMember(t *testing.T) {
+	var rs RegionSet
+	rs.Add(Rect{W: 2, H: 3})
+	rs.Add(Rect{X: 10, W: 4, H: 5})
+	rs.Add(Rect{X: 20, W: 6, H: 7})
+	rs.Rects()[0].H = 0
+	rs.Rects()[1].W = -4
+	if got := rs.Area(); got != 42 {
+		t.Errorf("Area = %d, want 42", got)
+	}
+}
+
+// Area saturates instead of wrapping. The "past 32 bits" cases only overflow
+// under GOARCH=386; the "largest" ones overflow on 64-bit too.
 func TestRegionSetAreaSaturates(t *testing.T) {
 	atMost := func(v uint64) int { return int(min(v, uint64(math.MaxInt))) }
 	side := func(v int) Rect { return Rect{W: v, H: v} }

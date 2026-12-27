@@ -482,7 +482,7 @@ func (m *Menu) coversBelow(px, py int) bool {
 // different rows. It composes
 // [Menu.rowAt] (which already folds in the scroll offset, [Menu.scale] and the
 // touch [Density]) with [Menu.enabledItem]; passing -1 on to activate is a no-op,
-// so routing the click through it is behaviour-preserving.
+// so a click that resolves to no row does nothing.
 func (m *Menu) hitRow(y int) int {
 	idx := m.rowAt(y)
 	if !m.enabledItem(idx) {

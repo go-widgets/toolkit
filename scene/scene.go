@@ -267,8 +267,8 @@ func (rs *RegionSet) Bounds() Rect {
 // Area returns the summed area of the members. Because members are coalesced
 // only by containment (not by partial-overlap merging), overlapping members
 // would double-count; the sets the scene produces (union(old,new) damage) never
-// partially overlap after coalescing in practice, so Area is the exact
-// pixels-touched count the host blits — multiply by 4 for RGBA bytes.
+// partially overlap after coalescing in practice, so Area is the pixel count of
+// the damage — times 4 for RGBA bytes.
 //
 // Damage is not clipped to the surface, so members can be far larger than it.
 // Area saturates at [math.MaxInt] instead of wrapping; a caller that multiplies
@@ -276,8 +276,12 @@ func (rs *RegionSet) Bounds() Rect {
 func (rs *RegionSet) Area() int {
 	a := 0
 	for _, r := range rs.rects {
-		// r.W*r.H > MaxInt-a, asked without overflowing. Add drops empty
-		// rects, so r.H is positive.
+		// Add drops empty rects, but Rects hands out the backing slice, so
+		// one may have been emptied since.
+		if r.W <= 0 || r.H <= 0 {
+			continue
+		}
+		// r.W*r.H > MaxInt-a, asked without overflowing.
 		if r.W > (math.MaxInt-a)/r.H {
 			return math.MaxInt
 		}
