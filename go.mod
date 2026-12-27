@@ -3,19 +3,19 @@ module github.com/go-widgets/toolkit
 go 1.27.4
 
 require (
-	github.com/go-crdt/collab v0.84.0
+	github.com/go-crdt/collab v0.84.2
 	github.com/go-crdt/crdt v0.59.0
-	github.com/go-gfx/gfx v0.45.1
+	github.com/go-gfx/gfx v0.46.0
 	github.com/go-icons/iconoir v0.3.0
-	github.com/go-images/images v0.3.0
+	github.com/go-images/images v0.5.0
 	github.com/go-opentype/fonts v0.14.0
-	github.com/go-opentype/opentype v0.20.0
+	github.com/go-opentype/opentype v0.27.0
 	github.com/go-opentype/shape v0.7.0
-	github.com/go-richdoc/richdoc v0.7.0
+	github.com/go-richdoc/richdoc v0.10.0
 	github.com/go-typeset/bidi v0.3.1
 	github.com/go-widgets/mvvm v0.16.0
 	github.com/go-widgets/painter v0.25.0
-	github.com/go-widgets/textinput v0.1.0
+	github.com/go-widgets/textinput v0.1.1
 	github.com/go-widgets/vcs v0.1.0
 )
 
@@ -24,9 +24,9 @@ require (
 	github.com/coder/websocket v1.8.15 // indirect
 	github.com/dsnet/compress v0.0.2-0.20230904184137-39efe44ab707 // indirect
 	github.com/go-simd/boxfilter v0.2.0 // indirect
-	github.com/go-simd/floats v0.44.1 // indirect
+	github.com/go-simd/floats v0.44.3 // indirect
 	golang.org/x/net v0.62.0 // indirect
-	golang.org/x/sys v0.50.0 // indirect
+	golang.org/x/sys v0.51.0 // indirect
 	golang.org/x/text v0.43.0 // indirect
 	google.golang.org/genproto/googleapis/rpc v0.0.0-20260817212433-ac3dfec99bb1 // indirect
 	google.golang.org/grpc v1.85.0 // indirect
