@@ -4,7 +4,11 @@
 
 package toolkit
 
-import "testing"
+import (
+	"testing"
+
+	"github.com/go-widgets/painter"
+)
 
 func badgeView(withBadge bool) (*GraphView, *GraphViewModel) {
 	m := NewGraphViewModel()
@@ -43,6 +47,35 @@ func TestGraphViewBadgesMakeEveryNodeOneChipRowTaller(t *testing.T) {
 	for _, want := range []string{"bee", "! muted", "no egress"} {
 		if !seen[want] {
 			t.Errorf("%q was not drawn; drew %v", want, l.texts)
+		}
+	}
+}
+
+// rowFont is a font of a chosen height that remembers where it drew each text.
+type rowFont struct {
+	sizedFont
+	y map[string]int
+}
+
+func (f rowFont) Draw(_ painter.Painter, _, y int, s string, _ RGBA) { f.y[s] = y }
+
+// A chip is as tall as the text in it: a font taller than the least row grows
+// the row, also when it is set after a first layout, and a small one keeps it.
+func TestGraphViewBadgeRowHoldsItsFont(t *testing.T) {
+	g, _ := badgeView(true)
+	for _, h := range []int{7, 9, 10, 16, 31} {
+		f := rowFont{sizedFont{h: h, adv: 4}, map[string]int{}}
+		g.SetFont(f)
+		g.Draw(newP(makeSurface(400, 200), 400), DefaultLight())
+		b, _ := g.NodeBox("b")
+		if least := gNodeH() + scaled(graphBadgeH); b.H < least || h == 7 && b.H != least {
+			t.Errorf("font %d: the node is %d high, the least is %d", h, b.H, least)
+		}
+		// The outline is one pixel on each side, and one row stays free under it.
+		top, bottom := b.Y+gNodeH()+1, b.Y+b.H-2
+		y, drawn := f.y["no egress"]
+		if !drawn || y < top || y+h > bottom {
+			t.Errorf("font %d: text at %d..%d (drawn %v), the chip holds %d..%d", h, y, y+h, drawn, top, bottom)
 		}
 	}
 }

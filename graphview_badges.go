@@ -33,12 +33,17 @@ func (g *GraphView) iconDrawer(name string) func(p painter.Painter, r Rect, ink 
 	return g.Icons(name)
 }
 
-// graphBadgeH is the height of the chip row, in painter units.
+// graphBadgeH is the least height of the chip row, in painter units.
 const graphBadgeH = 12
 
 // nodeH is the height of a node box: the label row, plus one chip row when any
-// node in the model has a badge.
+// node in the model has a badge. The chip row is graphBadgeH, or more when the
+// view's font needs it: the text stands between the two lines of the chip's
+// outline, with one row left free under it.
 func (g *GraphView) nodeH() int {
+	if row := g.EffectiveFont().Height() + 3; g.badged && row > scaled(graphBadgeH) {
+		return gNodeH() + row
+	}
 	if g.badged {
 		return gNodeH() + scaled(graphBadgeH)
 	}
